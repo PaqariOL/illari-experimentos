@@ -137,6 +137,8 @@ import * as THREE from 'three';
 // ============================================================ Configuración
 const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
 const params = new URLSearchParams(location.search);
+// &camara=0 → «Ver en 3D»: solo con el dedo, sin pedir la cámara ni cargar el detector de manos
+const SIN_CAMARA = params.get('camara') === '0';
 const MODELO_MANOS = params.get('modelo') ||
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
@@ -913,7 +915,7 @@ function componer(g, W, H) {
     g.drawImage($('grafica'), rg.left, rg.top, rg.width, rg.height);
   }
 }
-const nombreArchivo = () => 'illari-' + ((params.get('mol') || 'molecula').replace(/[^a-z0-9-]/gi, '') || 'molecula');
+const nombreArchivo = () => 'illari-' + ((params.get('mol') || params.get('nombre') || 'molecula').normalize('NFD').replace(/[^a-z0-9-]/gi, '') || 'molecula');
 $('btnFoto').onclick = async () => {
   $('flash').style.opacity = 0.8; setTimeout(() => ($('flash').style.opacity = 0), 150);
   try { await IllariCaptura.foto(componer, nombreArchivo()); avisar('Foto guardada en Descargas'); }
@@ -976,6 +978,15 @@ function bucle(t) {
 
 // ============================================================ Inicio: cargar la molécula
 async function cargarMolecula() {
+  // Molécula enviada por la app dentro del enlace (#sdf=…): búsquedas de PubChem y «Mis moléculas».
+  // Va en el fragmento (#), así no se envía a ningún servidor y funciona sin internet.
+  const enlace = location.hash.match(/[#&]sdf=([^&]*)/);
+  if (enlace) {
+    let texto;
+    try { texto = decodeURIComponent(enlace[1]); } catch { throw new Error('El enlace de la molécula está incompleto.'); }
+    const datos = leerSDF(texto);
+    return { ...datos, nombre: params.get('nombre') || datos.nombre || 'Molécula', info: params.get('info') || '' };
+  }
   const id = (params.get('mol') || '').toLowerCase();
   let nombre = params.get('nombre') || '', archivo = params.get('archivo') || '', info = '';
   if (!archivo) {
@@ -1020,10 +1031,15 @@ cargarMolecula().then((datos) => {
   requestAnimationFrame(bucle);
   const b = $('btnEmpezar');
   b.disabled = false; b.textContent = 'Empezar';
+  if (SIN_CAMARA) {
+    $('introSub').innerHTML = '☝️ Un dedo sobre un átomo: agárralo y estíralo.<br>☝️ Un dedo en el vacío: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.';
+    $('btnCamara').style.display = 'none';
+  }
   b.onclick = async () => {
     $('intro').classList.add('oculto');
     if (iniciado) return;
     iniciado = true;
+    if (SIN_CAMARA) { estado('Vista 3D: usa el dedo sobre la pantalla'); return; }
     if (await encenderCamara()) await cargarDetector();
   };
 }).catch((e) => fallo('No se pudo abrir la molécula', e.message));

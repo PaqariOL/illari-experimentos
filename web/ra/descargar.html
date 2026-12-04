@@ -125,11 +125,16 @@ async function lista() {
     const modelos = new Map();
     [...t.modelos, ...t.combinaciones].forEach((m) => m.archivo && modelos.set(m.archivo, (m.kb || 500) * KB));
     modelos.forEach((peso, ruta) => archivos.push(['../' + ruta, peso, 'modelo']));
-  } else if (q.get('mol')) {
-    const m = (datos.moleculas || []).find((x) => x.id === q.get('mol'));
-    if (!m) throw new Error('No se encontró la molécula.');
-    nombre = m.nombre; tipo = 'molécula';
-    archivos.push(...PARA_MOLECULA, [m.archivo, 4 * KB, 'molecula']);
+  } else if (q.get('mol') || q.get('simulador')) {
+    // ?simulador=1: solo el simulador «Con tus manos» (para abrir sin internet «Mis moléculas»)
+    const m = q.get('mol') ? (datos.moleculas || []).find((x) => x.id === q.get('mol')) : null;
+    if (q.get('mol') && !m) throw new Error('No se encontró la molécula.');
+    nombre = m ? m.nombre : 'Simulador «Con tus manos»'; tipo = m ? 'molécula' : 'simulador';
+    archivos.push(...PARA_MOLECULA);
+    if (m) archivos.push([m.archivo, 4 * KB, 'molecula']);
+    // modelo para «Ver en 3D» (moléculas generadas desde SMILES)
+    if (m && m.modelo3d) archivos.push([m.modelo3d, (m.kb3d || 150) * KB, 'molecula'], ['visor3d.html', 5 * KB],
+      [CDN + '@google/model-viewer@4.3.1/dist/model-viewer.min.js', 1.07 * MB]);
     // detector de manos: la versión que corresponde a este celular
     let simd = true;
     try { const { FilesetResolver } = await import(MEDIAPIPE + '/vision_bundle.mjs'); simd = await FilesetResolver.isSimdSupported(); } catch (e) {}

@@ -49,20 +49,25 @@
   let datos;
   try { datos = await fetch('temas.json', { cache: 'no-cache' }).then((r) => r.json()); }
   catch { fallo('No se pudo cargar el catálogo. Revisa tu conexión.'); }
-  const tema = datos?.temas.find((t) => t.id === q.get('tema'));
-  if (datos && !tema) fallo('Tema no encontrado.');
+  // ?tema=ID → modelos del tema · ?mol=ID → modelo 3D de una molécula (generado desde su SMILES)
+  const tema = q.get('tema') ? datos?.temas.find((t) => t.id === q.get('tema')) : null;
+  const mol = q.get('mol') ? (datos?.moleculas || []).find((m) => m.id === q.get('mol') && m.modelo3d) : null;
+  if (datos && !tema && !mol) fallo(q.get('mol') ? 'Esta molécula no tiene modelo 3D.' : 'Tema no encontrado.');
 
-  if (tema) {
-    document.title = tema.titulo;
-    document.getElementById('titulo').textContent = tema.titulo;
-    const lista = [
-      ...tema.modelos.filter((m) => m.archivo).map((m) => ({ ...m, etiqueta: m.nombre })),
-      ...tema.combinaciones.map((c) => ({ ...c, etiqueta: c.nombre })),
-    ];
+  if (tema || mol) {
+    const titulo = tema ? tema.titulo : mol.nombre;
+    document.title = titulo;
+    document.getElementById('titulo').textContent = titulo;
+    const lista = tema
+      ? [
+          ...tema.modelos.filter((m) => m.archivo).map((m) => ({ ...m, etiqueta: m.nombre, url: new URL('../' + m.archivo, location.href).href })),
+          ...tema.combinaciones.map((c) => ({ ...c, etiqueta: c.nombre, url: new URL('../' + c.archivo, location.href).href })),
+        ]
+      : [{ etiqueta: mol.nombre, kb: mol.kb3d || 0, url: new URL(mol.modelo3d, location.href).href }];
     const sel = document.getElementById('selector');
     const mostrar = (i) => {
       const m = lista[i];
-      const abs = new URL('../' + m.archivo, location.href).href;
+      const abs = m.url;
       visor.src = abs;
       visor.alt = m.etiqueta;
       sel.querySelectorAll('button').forEach((b, k) => b.classList.toggle('activo', k === i));
