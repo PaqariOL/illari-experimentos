@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ruta del docente · Illari OpenLab</title>
+<!--
+  Página del enlace que comparte el docente desde la app («Rutas del docente»).
+  La ruta viaja completa después del «#d=» (no se envía a ningún servidor).
+  «Abrir en la app» usa el esquema de la app (app.json → "scheme"); si no abre, el estudiante copia
+  el enlace y lo pega en la app (Rutas del docente → Agregar ruta recibida).
+-->
+<style>
+  :root { --fondo: #B8E3E9; --azul: #1B2F6E; --boton: #95B3B8; --acento: #FFD166; --verde: #1F6F63; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; min-height: 100%; background: var(--fondo); color: #111; font-family: system-ui, -apple-system, Roboto, sans-serif; }
+  main { max-width: 440px; margin: 0 auto; padding: 24px 18px 40px; }
+  #logo { display: block; height: 44px; margin: 4px auto 18px; }
+  .tarjeta { background: rgba(255,255,255,.75); border-radius: 18px; padding: 18px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+  .tipo { margin: 0; font-size: 12px; font-weight: 800; letter-spacing: .08em; color: var(--verde); text-transform: uppercase; }
+  h1 { margin: 2px 0 14px; font-size: 22px; color: var(--azul); overflow-wrap: anywhere; }
+  ol { list-style: none; margin: 0 0 18px; padding: 0; }
+  li { display: flex; gap: 12px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid rgba(0,0,0,.07); }
+  li:last-child { border-bottom: 0; }
+  .n { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--acento); border: 2px solid var(--azul); color: var(--azul); font-weight: 900; }
+  .mol { font-weight: 800; font-size: 16px; overflow-wrap: anywhere; }
+  .formula { font-size: 13px; color: var(--azul); font-weight: 600; }
+  .nota { font-size: 13px; color: #444; margin-top: 2px; overflow-wrap: anywhere; }
+  .boton { display: flex; align-items: center; justify-content: center; width: 100%; height: 52px; border: 0; font-size: 16px; font-weight: 800; text-decoration: none; margin-top: 10px; cursor: pointer; }
+  .boton:active { opacity: .7; }
+  .principal { background: var(--azul); color: #fff; }
+  .secundario { background: var(--boton); color: #000; }
+  .pasos { font-size: 14px; line-height: 1.5; margin: 16px 0 0; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(27,47,110,.2); background: rgba(255,255,255,.45); }
+  .pasos p { margin: 0 0 6px; }
+  .pasos ol li { display: list-item; border: 0; padding: 0; margin-left: 18px; list-style: decimal; }
+  .pasos ol { margin: 0; }
+  .error { color: #8A1F11; font-size: 15px; line-height: 1.45; margin: 0; }
+  .pie { font-size: 12px; color: #555; text-align: center; margin-top: 18px; }
+  .oculto { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <img id="logo" src="logo_illari_ar.png" alt="Illari OpenLab" onerror="this.remove()" />
+  <div class="tarjeta">
+    <section id="ruta" class="oculto">
+      <p class="tipo">Ruta del docente · RA</p>
+      <h1 id="titulo"></h1>
+      <ol id="etapas"></ol>
+      <a class="boton principal" id="abrir" href="#">Abrir en la app</a>
+      <button class="boton secundario" id="copiar" type="button">Copiar enlace</button>
+      <div class="pasos">
+        <p><b>¿No se abrió la app?</b></p>
+        <ol>
+          <li>Toca «Copiar enlace».</li>
+          <li>Abre IllOL Académico → filtro «Realidad aumentada y Sci-Art» → <b>Rutas del docente</b>.</li>
+          <li>Toca «Agregar ruta recibida» y pega el enlace.</li>
+        </ol>
+      </div>
+    </section>
+    <section id="mal" class="oculto">
+      <p class="error">Este enlace está incompleto. Pide a tu docente que lo envíe otra vez (a veces los mensajes muy largos se cortan).</p>
+    </section>
+  </div>
+  <p class="pie">Cada etapa se abre en 3D o con tus manos dentro de la app.</p>
+</main>
+<script>
+  const ESQUEMA = 'illariolab'; // igual que "scheme" en app.json
+  const $ = (id) => document.getElementById(id);
+  const m = location.hash.match(/[#&]d=([^&]+)/);
+  let ruta = null;
+  try {
+    ruta = m ? JSON.parse(decodeURIComponent(m[1])) : null;
+  } catch (e) { ruta = null; }
+
+  if (!ruta || ruta.v !== 1 || !Array.isArray(ruta.e) || !ruta.e.length) {
+    $('mal').classList.remove('oculto');
+  } else {
+    document.title = ruta.t + ' · Ruta del docente';
+    $('titulo').textContent = ruta.t;
+    ruta.e.forEach((e, i) => {
+      const li = document.createElement('li');
+      const n = document.createElement('div'); n.className = 'n'; n.textContent = i + 1;
+      const t = document.createElement('div');
+      const a = document.createElement('div'); a.className = 'mol'; a.textContent = e.n;
+      t.appendChild(a);
+      if (e.f) { const f = document.createElement('div'); f.className = 'formula'; f.textContent = e.f; t.appendChild(f); }
+      if (e.o) { const o = document.createElement('div'); o.className = 'nota'; o.textContent = e.o; t.appendChild(o); }
+      li.append(n, t);
+      $('etapas').appendChild(li);
+    });
+    $('abrir').href = `${ESQUEMA}://rutas-docente/importar?d=${m[1]}`;
+    $('ruta').classList.remove('oculto');
+  }
+
+  $('copiar').addEventListener('click', async () => {
+    const b = $('copiar');
+    try {
+      await navigator.clipboard.writeText(location.href);
+    } catch (e) {
+      const t = document.createElement('textarea'); t.value = location.href; document.body.appendChild(t); t.select();
+      document.execCommand('copy'); t.remove();
+    }
+    b.textContent = '✓ Enlace copiado';
+    setTimeout(() => (b.textContent = 'Copiar enlace'), 2500);
+  });
+</script>
+</body>
+</html>
