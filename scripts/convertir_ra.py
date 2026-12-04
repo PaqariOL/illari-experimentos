@@ -305,7 +305,11 @@ def validar_sdf(texto: str) -> str | None:
 
 
 def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
-    """Hoja "Moléculas": Nombre | Archivo (.sdf) | Descripción | Grupo | Información (opcional). Fila 2 = ejemplo."""
+    """Hoja "Moléculas": Nombre | Archivo (.sdf) | Descripción | Grupo | Información | SMILES. Fila 2 = ejemplo.
+
+    Si una fila tiene SMILES y el Archivo vacío, el .sdf y el modelo 3D (.glb, para «Ver en 3D»)
+    se generan con smiles_a_modelo.py. Si tiene Archivo, se usa ese archivo (el SMILES se ignora).
+    """
     hoja = next((wb[n] for n in wb.sheetnames if _clave(n) == "moleculas"), None)
     if hoja is None:
         return []
@@ -314,6 +318,7 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
     c_nom, c_arch = col("nombre", "molecula"), col("archivo-sdf", "archivo", "archivo-sdf-o-mol")
     c_desc, c_grupo = col("descripcion"), col("grupo")
     c_info = col("informacion", "info")
+    c_smiles = col("smiles")
     if not c_nom or not c_arch:
         avisos.append('Moléculas: faltan las columnas "Nombre" y "Archivo (.sdf)".')
         return []
@@ -323,10 +328,21 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
     for r in range(3, hoja.max_row + 1):
         nombre = _texto(hoja.cell(r, c_nom).value)
         archivo = Path(_texto(hoja.cell(r, c_arch).value)).name
-        if not nombre and not archivo:
+        smiles = str(hoja.cell(r, c_smiles).value or "").strip() if c_smiles else ""
+        if not nombre and not archivo and not smiles:
+            continue
+        if nombre and not archivo and smiles:
+            entrada = _molecula_desde_smiles(r, nombre, smiles, carpeta, ids, avisos)
+            if entrada:
+                entrada.update({
+                    "descripcion": _texto(hoja.cell(r, c_desc).value) if c_desc else "",
+                    "grupo": (_texto(hoja.cell(r, c_grupo).value) if c_grupo else "") or "Moléculas",
+                    "info": str(hoja.cell(r, c_info).value or "").strip() if c_info else "",
+                })
+                lista.append(entrada)
             continue
         if not nombre or not archivo:
-            avisos.append(f"Moléculas, fila {r}: falta el nombre o el archivo — se omite.")
+            avisos.append(f"Moléculas, fila {r}: falta el nombre, o el archivo o el SMILES — se omite.")
             continue
         if not archivo.lower().endswith((".sdf", ".mol")):
             avisos.append(f"Moléculas, fila {r}: '{archivo}' debe ser un archivo .sdf o .mol — se omite.")
@@ -357,6 +373,43 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
         })
     print(f"✔ {len(lista)} moléculas para «Con tus manos»")
     return lista
+
+
+def _molecula_desde_smiles(r: int, nombre: str, smiles: str, carpeta: Path, ids: set, avisos: list[str]) -> dict | None:
+    """Genera <id>.sdf y <id>.glb desde el SMILES (con caché, para no recalcular en cada publicación)."""
+    mid = _clave(nombre)
+    if mid in ids:
+        avisos.append(f"Moléculas, fila {r}: el nombre '{nombre}' ya se usa en otra fila — se omite.")
+        return None
+    try:
+        import smiles_a_modelo as sm
+    except ImportError:
+        avisos.append("Moléculas: para usar SMILES hace falta instalar rdkit y trimesh (pip install rdkit trimesh).")
+        return None
+    CACHE.mkdir(exist_ok=True)
+    firma = hashlib.sha1(f"v3|{smiles}|{nombre}".encode("utf-8")).hexdigest()[:16]
+    sdf_c, glb_c = CACHE / f"smiles-{firma}.sdf", CACHE / f"smiles-{firma}.glb"
+    if not (sdf_c.is_file() and glb_c.is_file()):
+        try:
+            sm.generar(smiles, nombre, sdf_c, glb_c)
+        except sm.ErrorSmiles as e:
+            avisos.append(f"Moléculas, fila {r} ('{nombre}'): {e} — se omite.")
+            return None
+        except Exception as e:  # noqa: BLE001
+            avisos.append(f"Moléculas, fila {r} ('{nombre}'): no se pudo generar desde el SMILES ({e}) — se omite.")
+            return None
+    ids.add(mid)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(sdf_c, carpeta / f"{mid}.sdf")
+    shutil.copy2(glb_c, carpeta / f"{mid}.glb")
+    return {
+        "id": mid,
+        "nombre": nombre,
+        "archivo": f"moleculas/{mid}.sdf",
+        "modelo3d": f"moleculas/{mid}.glb",
+        "kb3d": max(1, round(glb_c.stat().st_size / 1024)),
+        "smiles": smiles,
+    }
 
 
 def leer_rutas(wb, destino: Path, avisos: list[str], temas: list[dict], moleculas: list[dict]) -> list[dict]:
