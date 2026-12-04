@@ -38,7 +38,7 @@ jobs:
 
       - name: Instalar dependencias
         run: |
-          pip install openpyxl beautifulsoup4 pillow reportlab
+          pip install openpyxl beautifulsoup4 pillow reportlab rdkit trimesh
           npm install -g @gltf-transform/cli@4
 
       # Guarda los modelos ya comprimidos para no repetir el trabajo
