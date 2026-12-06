@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Reacción · Illari OpenLab</title>
-  <!-- Orbitales que cambian durante una reacción (IBO). Lee reacciones.json (lo genera convertir_ra.py desde la hoja «Reacciones»). ?r=<id> -->
+  <!-- Vista 3D y RA de Google (Scene Viewer). La versión con cámara y gestos de manos es manos.html?reac=<id>. Orbitales que cambian durante una reacción (IBO). Lee reacciones.json (lo genera convertir_ra.py desde la hoja «Reacciones»). ?r=<id> -->
   <script>self.ModelViewerElement = { dracoDecoderLocation: 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/' };</script>
   <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.3.1/dist/model-viewer.min.js"></script>
   <style>
@@ -22,16 +22,6 @@
     #barra { flex: 1; accent-color: var(--azul); height: 28px; }
     .extremos { display: flex; justify-content: space-between; font-size: 11px; color: #333; margin-top: -4px; }
     #pie { position: fixed; left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); text-align: center; font-size: 11px; color: #37474F; pointer-events: none; }
-    /* modo cámara: el video va detrás y la reacción flota encima */
-    #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: -1; display: none; background: #000; }
-    body.cam #video { display: block; }
-    html:has(body.cam), body.cam { background: transparent; }
-    #titulo span, #pie span { display: inline-block; }
-    body.cam #titulo span, body.cam #pie span { background: rgba(255,255,255,.85); border-radius: 12px; padding: 3px 10px; }
-    .redondo { width: 44px; height: 44px; border: 2px solid #111; border-radius: 12px; background: #fff; font-size: 20px; flex: none; display: flex; align-items: center; justify-content: center; padding: 0; }
-    body.cam #btnCam { background: var(--azul); color: #fff; border-color: var(--azul); }
-    #btnGirar { position: fixed; left: 12px; bottom: calc(124px + env(safe-area-inset-bottom)); display: none; z-index: 2; }
-    body.cam #btnGirar { display: flex; }
     #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; }
   </style>
 </head>
@@ -47,10 +37,7 @@
       <input id="barra" type="range" min="0" max="1" step="0.001" value="0" aria-label="Avance de la reacción" style="width:100%" />
       <div class="extremos"><span>Reactivos</span><span>Productos</span></div>
     </div>
-    <button id="btnCam" class="redondo" type="button" aria-label="Ver con la cámara">📷</button>
   </div>
-  <button id="btnGirar" class="redondo" type="button" aria-label="Cambiar a la otra cámara">🔄</button>
-  <video id="video" playsinline muted autoplay></video>
   <div id="error"></div>
 <script type="module">
   const q = new URLSearchParams(location.search);
@@ -80,6 +67,7 @@
     // la animación va y vuelve: la barra muestra solo la ida (reactivos → productos)
     const ida = () => datos.duracion / 2 + 0.06;
     let tocando = false;
+    visor.timeScale = 1 / 3; // a un tercio de la velocidad del .glb (igual que en «Con tus manos»)
     visor.addEventListener('load', () => visor.play({ repetitions: Infinity }));
     const marcar = () => {
       if (!tocando && visor.duration) {
@@ -97,29 +85,6 @@
     };
   }
 
-  // ── Cámara: trasera o frontal de fondo (como en «Con tus manos») ──
-  const video = document.getElementById('video');
-  let flujo = null, frontal = false;
-  const apagar = () => { if (flujo) flujo.getTracks().forEach((t) => t.stop()); flujo = null; };
-  async function encender() {
-    apagar();
-    try {
-      flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: frontal ? 'user' : 'environment' }, audio: false });
-      video.srcObject = flujo;
-      video.style.transform = frontal ? 'scaleX(-1)' : 'none';  // la frontal como espejo
-      document.body.classList.add('cam'); document.documentElement.style.background = 'transparent';
-    } catch {
-      document.body.classList.remove('cam');
-      alert('No se pudo abrir la cámara. Revisa que el navegador tenga permiso de cámara.');
-    }
-  }
-  document.getElementById('btnCam').onclick = () => {
-    if (document.body.classList.contains('cam')) { apagar(); document.body.classList.remove('cam'); document.documentElement.style.background = ''; }
-    else encender();
-  };
-  document.getElementById('btnGirar').onclick = () => { frontal = !frontal; encender(); };
-  document.addEventListener('visibilitychange', () => { if (document.hidden && flujo) { apagar(); document.body.classList.remove('cam'); } });
-  if (q.get('cam') === '1') encender();
 </script>
 </body>
 </html>
