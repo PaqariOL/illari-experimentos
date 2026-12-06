@@ -36,7 +36,7 @@ FUNCIONALES = {"HF": None, "B3LYP": "b3lyp", "PBE": "pbe", "PBE0": "pbe0"}
 BASES = {"STO-3G": "sto-3g", "3-21G": "3-21g", "6-31G": "6-31g", "6-31G*": "6-31g*", "DEF2-SVP": "def2-svp"}
 COLOR_POS, COLOR_NEG = 0xE53935, 0x1E63D6
 ALFA = 0.62
-VERSION = "o3"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
+VERSION = "o4"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
 
 
 class ErrorOrbitales(Exception):
@@ -151,7 +151,8 @@ class _Reloj:
             signal.signal(signal.SIGALRM, self.prev)
 
 
-def calcular(ruta_sdf: Path, ruta_glb: Path, pedidos: list[str], metodo: str, carpeta: Path, prefijo: str) -> dict:
+def calcular(ruta_sdf: Path, ruta_glb: Path, pedidos: list[str], metodo: str, carpeta: Path, prefijo: str,
+             geometria: str = "MMFF94") -> dict:
     """
     Escribe <prefijo>-orb-<orbital>.glb en `carpeta` (molécula + superficie) y devuelve los datos para el catálogo:
     {"metodo", "iso", "niveles": [{nombre, eV, ocupado}], "modelos": [{nombre, eV, archivo, kb, degenerado?}]}
@@ -224,7 +225,8 @@ def calcular(ruta_sdf: Path, ruta_glb: Path, pedidos: list[str], metodo: str, ca
     # sin los orbitales internos (1s, muy profundos), que aplastarían el dibujo
     rango = {k for k in range(max(0, homo - 4), min(n, homo + 5)) if e[homo] - 16 <= e[k] <= e[min(homo + 1, n - 1)] + 12} | set(indices)
     niveles = [{"nombre": _nombre(k, homo), "eV": round(float(e[k]), 2), "ocupado": k <= homo} for k in sorted(rango)]
-    return {"metodo": etiqueta, "iso": ISO, "niveles": niveles, "modelos": modelos}
+    # cálculo de punto único sobre la geometría dada: se indica como «método // geometría»
+    return {"metodo": f"{etiqueta} // {geometria}", "iso": ISO, "niveles": niveles, "modelos": modelos}
 
 
 if __name__ == "__main__":

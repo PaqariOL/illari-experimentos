@@ -381,7 +381,7 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
             modelo = _modelo_desde_sdf(r, nombre, fuente, avisos)
             if modelo:
                 firma, glb_c = modelo
-                datos = _orbitales(r, nombre, mid, firma, fuente, glb_c, orb_txt, met_txt, carpeta, avisos)
+                datos = _orbitales(r, nombre, mid, firma, fuente, glb_c, orb_txt, met_txt, carpeta, avisos, "geometría del archivo")
                 if datos:  # solo si hay orbitales se agrega también «Ver en 3D»
                     shutil.copy2(glb_c, carpeta / f"{mid}.glb")
                     entrada.update({"modelo3d": f"moleculas/{mid}.glb", "kb3d": max(1, round(glb_c.stat().st_size / 1024)),
@@ -461,7 +461,7 @@ def _modelo_desde_sdf(r: int, nombre: str, fuente: Path, avisos: list[str]) -> t
 
 
 def _orbitales(r: int, nombre: str, mid: str, firma_mol: str, sdf_c: Path, glb_c: Path, orb_txt: str, met_txt: str,
-               carpeta: Path, avisos: list[str]) -> dict | None:
+               carpeta: Path, avisos: list[str], geometria: str = "MMFF94") -> dict | None:
     """Calcula (o toma de la caché) los orbitales pedidos y copia sus .glb (comprimidos) a moleculas/."""
     try:
         import orbitales as orb
@@ -482,7 +482,7 @@ def _orbitales(r: int, nombre: str, mid: str, firma_mol: str, sdf_c: Path, glb_c
         cache.mkdir(parents=True, exist_ok=True)
         inicio = time.time()
         try:
-            datos = orb.calcular(sdf_c, glb_c, pedidos, metodo, cache, mid)
+            datos = orb.calcular(sdf_c, glb_c, pedidos, metodo, cache, mid, geometria)
         except orb.ErrorOrbitales as e:
             avisos.append(f"Moléculas, fila {r} ('{nombre}'): orbitales — {e}. Se publica sin orbitales.")
             shutil.rmtree(cache, ignore_errors=True)
