@@ -88,8 +88,9 @@ const PARA_TEMA = [
   [DRACO + 'draco_wasm_wrapper.js', 60 * KB], [DRACO + 'draco_decoder.wasm', 285 * KB],
 ];
 const PARA_MOLECULA = [
-  ['manos.html', 45 * KB],
+  ['manos.html', 52 * KB], ['eht.js', 11 * KB],
   [CDN + 'three@0.170.0/build/three.module.min.js', 692 * KB],
+  [CDN + 'three@0.170.0/examples/jsm/objects/MarchingCubes.js', 22 * KB], // orbitales calculados en el celular
   [MEDIAPIPE + '/vision_bundle.mjs', 137 * KB],
   [MODELO_MANOS, 7.82 * MB],
 ];
@@ -139,6 +140,9 @@ async function lista() {
     if (m && m.orbitales) {
       m.orbitales.modelos.forEach((o) => archivos.push([o.archivo, (o.kb || 100) * KB, 'molecula']));
       archivos.push([DRACO + 'draco_wasm_wrapper.js', 60 * KB], [DRACO + 'draco_decoder.wasm', 285 * KB]);
+      // «Con tus manos» carga los orbitales con los cargadores de three.js
+      const JSM = CDN + 'three@0.170.0/examples/jsm/';
+      archivos.push([JSM + 'loaders/GLTFLoader.js', 108 * KB], [JSM + 'loaders/DRACOLoader.js', 14 * KB], [JSM + 'utils/BufferGeometryUtils.js', 32 * KB]);
     }
     // detector de manos: la versión que corresponde a este celular
     let simd = true;

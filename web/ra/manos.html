@@ -51,6 +51,15 @@
   .roto { color: #B22318; font-weight: 800; }
   #grafica { width: 150px; height: 118px; flex: none; align-self: center; }
   #panel.oculto { display: none; }
+  /* ---- modo orbitales ---- */
+  #orbitales { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); display: none;
+               flex-direction: column; gap: 6px; background: rgba(255,255,255,.9); border-radius: 16px; padding: 8px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  #orbitales.ver { display: flex; }
+  #orbChips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  #orbChips button { flex: none; border: 0; border-radius: 14px; padding: 7px 12px; font-weight: 800; font-size: 13px; background: #E3EEF0; color: #111; }
+  #orbChips button.activo { background: #1B2F6E; color: #fff; }
+  #orbTexto { font-size: 12px; color: #222; line-height: 1.35; }
+  #orbTexto b { color: #1B2F6E; }
   #captura { position: fixed; z-index: 5; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
   #captura button { width: 52px; height: 52px; border-radius: 26px; border: 0; display: flex; align-items: center; justify-content: center;
     box-shadow: 0 2px 6px rgba(0,0,0,.35); }
@@ -101,6 +110,9 @@
   <button class="icono" id="btnReiniciar" aria-label="Reiniciar" title="Reiniciar">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
   </button>
+  <button class="icono" id="btnOrb" aria-label="Orbitales" title="Orbitales" style="display:none">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="7" rx="4" ry="5"/><ellipse cx="12" cy="17" rx="4" ry="5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>
+  </button>
   <button class="icono" id="btnAyuda" aria-label="Ayuda" title="Ayuda">?</button>
 </div>
 <div id="estado"></div>
@@ -119,6 +131,8 @@
   <canvas id="grafica" aria-label="Curva de energía del enlace"></canvas>
 </div>
 
+<div id="orbitales"><div id="orbChips"></div><div id="orbTexto"></div></div>
+
 <div id="intro">
   <div class="tarjeta">
     <h1 id="introTitulo">Con tus manos</h1>
@@ -129,10 +143,12 @@
 </div>
 
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
 </script>
 <script type="module">
 import * as THREE from 'three';
+import { calcularEHT, indiceOrbital, valoresEnRejilla, ELEMENTOS_EHT } from './eht.js';
 
 // ============================================================ Configuración
 const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
@@ -245,7 +261,8 @@ const aPantalla = (p) => ({ x: W / 2 + p.x * pxPorA, y: H / 2 - p.y * pxPorA });
 let zona = { xMin: -1, xMax: 1, yMin: -1, yMax: 1 };
 function calcularZona() {
   const panel = $('panel');
-  const abajo = panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
+  const orb = $('orbitales');
+  const abajo = orb.classList.contains('ver') ? orb.getBoundingClientRect().top : panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
   zona = { xMin: -mitadW, xMax: mitadW, yMin: aMundo(0, abajo).y, yMax: aMundo(0, $('barra').getBoundingClientRect().bottom).y };
 }
 const centroLibre = () => aMundo(W / 2, ($('barra').getBoundingClientRect().bottom + 30 + $('panel').getBoundingClientRect().top) / 2);
@@ -500,8 +517,195 @@ function dibujarMolecula() {
       m.material.color.copy(color);
     });
   });
+  if (orbitalActivo) seguirOrbital();
   render.render(escena, camara);
 }
+
+// ============================================================ Orbitales (calculados al publicar; ver scripts/orbitales.py)
+// El .glb del orbital trae la molécula centrada y las superficies; aquí solo se usan las superficies,
+// y se mueven con la molécula (rotación + traslación que mejor lleva la geometría original a la actual).
+let orbData = null, orbitalActivo = null, grupoOrb = null, refCentrada = null, qOrb = [1, 0, 0, 0];
+const cacheOrb = new Map();
+async function cargadorGLB() {
+  const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js')]);
+  const draco = new DRACOLoader().setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+  return new GLTFLoader().setDRACOLoader(draco);
+}
+let cargador = null;
+async function superficies(m) {
+  if (cacheOrb.has(m.nombre)) return cacheOrb.get(m.nombre);
+  cargador = cargador || await cargadorGLB();
+  const gltf = await cargador.loadAsync(m.archivo);
+  const g = new THREE.Group();
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (o.isMesh && /orbital_(pos|neg)/.test(o.name + ' ' + (o.parent?.name || ''))) {
+      const malla = o.clone();
+      malla.applyMatrix4(o.matrixWorld);
+      malla.material = o.material.clone();
+      Object.assign(malla.material, { transparent: true, depthWrite: false, side: THREE.DoubleSide });
+      malla.renderOrder = 2;
+      g.add(malla);
+    }
+  });
+  g.matrixAutoUpdate = false;
+  cacheOrb.set(m.nombre, g);
+  return g;
+}
+// Cuaternión (Horn) que gira la geometría original hacia la actual: iteración de potencia sobre la matriz 4×4
+function ajusteRigido() {
+  const n = atomos.length, c = centroide(atomos.map((_, i) => i));
+  const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < n; i++) {
+    const a = refCentrada[i], b = sub(atomos[i].p, c);
+    const A = [a.x, a.y, a.z], B = [b.x, b.y, b.z];
+    for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++) S[u][v] += A[u] * B[v];
+  }
+  const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = S;
+  const N = [[xx + yy + zz, yz - zy, zx - xz, xy - yx], [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+             [zx - xz, xy + yx, -xx + yy - zz, yz + zy], [xy - yx, zx + xz, yz + zy, -xx - yy + zz]];
+  const k = Math.abs(xx) + Math.abs(yy) + Math.abs(zz) + Math.abs(xy) + Math.abs(xz) + Math.abs(yx) + Math.abs(yz) + Math.abs(zx) + Math.abs(zy) + 1e-9;
+  let q = qOrb;
+  for (let it = 0; it < 40; it++) {
+    const t = N.map((fila, i) => fila.reduce((s, v, j) => s + v * q[j], 0) + k * q[i]);
+    const l = Math.hypot(...t) || 1;
+    q = t.map((v) => v / l);
+  }
+  qOrb = q;
+  return { q: new THREE.Quaternion(q[1], q[2], q[3], q[0]), c };
+}
+function seguirOrbital() {
+  if (!grupoOrb || !refCentrada) return;
+  const { q, c } = ajusteRigido();
+  grupoOrb.matrix.compose(new THREE.Vector3(c.x, c.y, c.z), q, new THREE.Vector3(1, 1, 1));
+  grupoOrb.matrixWorldNeedsUpdate = true;
+}
+async function mostrarOrbital(nombre) {
+  const m = nombre && orbData.modelos.find((x) => x.nombre === nombre);
+  if (grupoOrb) escena.remove(grupoOrb);
+  grupoOrb = null;
+  orbitalActivo = m ? m.nombre : null;
+  $('orbChips').querySelectorAll('button').forEach((b) => b.classList.toggle('activo', (b.dataset.n || null) === orbitalActivo));
+  const t = $('orbTexto');
+  t.textContent = '';
+  const linea = (b, x) => { const d = document.createElement('div'); if (b) { const e = document.createElement('b'); e.textContent = b; d.append(e, ' '); } d.append(x); t.appendChild(d); };
+  if (!m) {
+    ehtActual = null;
+    linea('', orbData.tipo === 'eht' ? 'Molécula: puedes agarrar y estirar enlaces. Al elegir un orbital se calcula con la forma que tenga la molécula en ese momento.'
+      : 'Molécula: puedes agarrar y estirar enlaces. Elige un orbital para verlo.');
+    return;
+  }
+  // al ver un orbital la molécula vuelve a su forma (el orbital es de esa geometría) y queda rígida
+  if (orbData.tipo !== 'eht' && enlaces.some((e) => e.roto)) reiniciar();
+  agarres.forEach((g, id) => g.tipo === 'atomo' && soltar(id));
+  let g;
+  if (orbData.tipo === 'eht') {
+    // Hückel extendido en el celular, con la geometría que tiene ahora la molécula
+    try {
+      g = orbitalEHT(m.nombre);
+      if (!g) { linea('', `${m.nombre} no existe en esta molécula.`); orbitalActivo = null; return; }
+    } catch (e) { console.warn(e); linea('', e.message); orbitalActivo = null; return; }
+    const { E, homo, impar } = ehtActual.res, k = indiceOrbital(ehtActual.res, m.nombre);
+    const deg = E.map((x, j) => j).filter((j) => j !== k && Math.abs(E[j] - E[k]) < 0.02).map((j) => nombreOrbital(j, homo));
+    linea(m.nombre + ':', `${E[k].toFixed(2)} eV${deg.length ? ' (= ' + deg.join(', ') + ')' : ''} · ${k < homo || (k === homo && !impar) ? 'ocupado' : k === homo ? 'un electrón' : 'vacío'}`);
+  } else {
+    linea(m.nombre + ':', `${m.eV.toFixed(2)} eV${m.degenerado ? ' (= ' + m.degenerado.join(', ') + ')' : ''} · ${m.ocupado ? 'ocupado' : 'vacío'}`);
+  }
+  linea('', 'Rojo y azul: signo de la función de onda (no es carga). Gira, mueve y acerca con las manos; los enlaces quedan fijos.');
+  try {
+    if (!g) g = await superficies(m);
+    if (orbitalActivo !== m.nombre) return; // se eligió otro mientras cargaba
+    grupoOrb = g;
+    escena.add(g);
+    seguirOrbital();
+  } catch (e) {
+    console.warn(e);
+    avisar('No se pudo cargar el orbital. Revisa tu conexión.', 2600);
+  }
+}
+// ---- Hückel extendido (eht.js): para las moléculas que no traen orbitales calculados al publicar
+let ehtActual = null, MarchingCubes = null;
+const nombreOrbital = (k, homo) => (k <= homo ? (k === homo ? 'HOMO' : `HOMO-${homo - k}`) : k === homo + 1 ? 'LUMO' : `LUMO+${k - homo - 1}`);
+const puedeEHT = (datos) => datos.atomos.length <= 80 && datos.atomos.every((a) => ELEMENTOS_EHT.includes(a.el));
+function orbitalEHT(nombre) {
+  if (!ehtActual) {
+    // geometría de este momento, centrada; el orbital la acompaña mientras la molécula gira o se mueve
+    const c = centroide(atomos.map((_, i) => i));
+    const ref = atomos.map((a) => sub(a.p, c));
+    ehtActual = { res: calcularEHT(ref.map((p, i) => ({ el: atomos[i].el, ...p }))), ref, mallas: new Map() };
+    refCentrada = ref;
+    qOrb = [1, 0, 0, 0];
+  }
+  if (ehtActual.mallas.has(nombre)) return ehtActual.mallas.get(nombre);
+  const k = indiceOrbital(ehtActual.res, nombre);
+  if (k < 0 || k >= ehtActual.res.E.length) return null;
+  // caja cúbica alrededor de la molécula
+  const ref = ehtActual.ref, margen = 3.2;
+  const lo = ['x', 'y', 'z'].map((e) => Math.min(...ref.map((p) => p[e])) - margen);
+  const hi = ['x', 'y', 'z'].map((e) => Math.max(...ref.map((p) => p[e])) + margen);
+  const lado = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const min = lo.map((v, i) => v - (lado - (hi[i] - lo[i])) / 2);
+  const N = ref.length > 30 ? 40 : 48;
+  const campo = valoresEnRejilla(ehtActual.res, k, { min, lado, N });
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = false;
+  const h = lado / (N - 1), esc = h * N / 2;
+  for (const [signo, color] of [[1, 0xE53935], [-1, 0x1E63D6]]) {
+    const mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, roughness: 0.45 });
+    const mc = new MarchingCubes(N, mat, false, false, 60000);
+    for (let i = 0; i < campo.length; i++) mc.field[i] = signo * campo[i];
+    mc.isolation = 0.05;
+    mc.update();
+    mc.scale.setScalar(esc);
+    mc.position.set(min[0] + esc, min[1] + esc, min[2] + esc);
+    mc.renderOrder = 2;
+    g.add(mc);
+  }
+  ehtActual.mallas.set(nombre, g);
+  return g;
+}
+async function prepararEHT() {
+  ({ MarchingCubes } = await import('three/addons/objects/MarchingCubes.js'));
+  prepararOrbitales({ tipo: 'eht', metodo: 'Hückel extendido (cualitativo) // geometría actual',
+    modelos: ['HOMO-1', 'HOMO', 'LUMO', 'LUMO+1'].map((nombre) => ({ nombre })) }, false);
+}
+
+function prepararOrbitales(datos, ver = true) {
+  orbData = datos;
+  // referencia: la geometría del .sdf centrada (igual que el .glb del orbital)
+  const o = original.atomos, n = o.length;
+  const m = o.reduce((s, a) => ({ x: s.x + a.x / n, y: s.y + a.y / n, z: s.z + a.z / n }), { x: 0, y: 0, z: 0 });
+  refCentrada = o.map((a) => ({ x: a.x - m.x, y: a.y - m.y, z: a.z - m.z }));
+  const chips = $('orbChips');
+  const boton = (texto, n) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = texto;
+    if (n) b.dataset.n = n;
+    b.onclick = () => { mostrarOrbital(n || null); ultimaInteraccion = performance.now(); };
+    chips.appendChild(b);
+  };
+  boton('Molécula', null);
+  datos.modelos.forEach((x) => boton(x.nombre, x.nombre));
+  const pie = document.createElement('div');
+  pie.style.cssText = 'font-size:10.5px;color:#555';
+  pie.textContent = datos.metodo;
+  $('orbitales').appendChild(pie);
+  if (ver) verOrbitales(true);
+}
+// panel de orbitales ↔ panel de enlaces (el de enlaces se oculta sin guardar la preferencia)
+function verOrbitales(si) {
+  $('orbitales').classList.toggle('ver', si);
+  $('btnOrb').classList.toggle('apagado', !si);
+  if (si) { $('panel').classList.add('oculto'); $('btnPanel').style.display = 'none'; }
+  else {
+    mostrarOrbital(null);
+    $('btnPanel').style.display = '';
+    let ver = true;
+    try { ver = localStorage.getItem('illari:manos:panel') !== '0'; } catch { /* sin almacenamiento */ }
+    $('panel').classList.toggle('oculto', !ver);
+  }
+  calcularZona();
+}
+$('btnOrb').onclick = () => verOrbitales(!$('orbitales').classList.contains('ver'));
 
 // ============================================================ Panel: enlaces, ángulo y curva de energía
 let foco = null, focoHasta = 0; // átomo agarrado (o el último, por unos segundos)
@@ -597,7 +801,7 @@ function atomoCercano(x, y) {
 }
 function agarrar(id, x, y, soloAtomos = false) {
   ultimaInteraccion = performance.now();
-  const i = atomoCercano(x, y);
+  const i = orbitalActivo ? -1 : atomoCercano(x, y); // con un orbital a la vista la molécula no se deforma
   if (i >= 0) {
     agarres.set(id, { tipo: 'atomo', atomo: i, x, y });
     atomos[i].agarrado = id;
@@ -988,12 +1192,12 @@ async function cargarMolecula() {
     return { ...datos, nombre: params.get('nombre') || datos.nombre || 'Molécula', info: params.get('info') || '' };
   }
   const id = (params.get('mol') || '').toLowerCase();
-  let nombre = params.get('nombre') || '', archivo = params.get('archivo') || '', info = '';
+  let nombre = params.get('nombre') || '', archivo = params.get('archivo') || '', info = '', orbitales = null;
   if (!archivo) {
     try {
       const datos = await (await fetch('temas.json', { cache: 'no-cache' })).json();
       const m = (datos.moleculas || []).find((x) => x.id === id);
-      if (m) { archivo = m.archivo; nombre = nombre || m.nombre; info = m.info || m.descripcion || ''; }
+      if (m) { archivo = m.archivo; nombre = nombre || m.nombre; info = m.info || m.descripcion || ''; orbitales = m.orbitales || null; }
     } catch { /* sin lista: se intenta con el nombre directo */ }
   }
   if (!archivo && id) archivo = `moleculas/${id}.sdf`;
@@ -1003,7 +1207,7 @@ async function cargarMolecula() {
   catch (e) { throw new Error('Esta molécula no está descargada en el celular. Conéctate a internet o, con internet, usa su botón de descarga para usarla sin conexión.'); }
   if (!r.ok) throw new Error('No se encontró el archivo de la molécula.');
   const datos = leerSDF(await r.text());
-  return { ...datos, nombre: nombre || datos.nombre || 'Molécula', info };
+  return { ...datos, nombre: nombre || datos.nombre || 'Molécula', info, orbitales };
 }
 
 medir();
@@ -1024,10 +1228,22 @@ cargarMolecula().then((datos) => {
   actualizarPanel();
   calcularZona();
   reiniciar();
+  const pedido = (params.get('orb') || '').toUpperCase();
+  if (datos.orbitales?.modelos?.length) {
+    prepararOrbitales(datos.orbitales);
+    $('btnOrb').style.display = '';
+    mostrarOrbital(datos.orbitales.modelos.some((x) => x.nombre === pedido) ? pedido : null);
+  } else if (puedeEHT(datos)) {
+    // sin orbitales calculados al publicar (p. ej. moléculas buscadas en PubChem): Hückel extendido en el celular
+    $('btnOrb').style.display = '';
+    prepararEHT().then(() => {
+      if (pedido) { verOrbitales(true); mostrarOrbital(['HOMO-1', 'HOMO', 'LUMO', 'LUMO+1'].includes(pedido) ? pedido : 'HOMO'); }
+    }).catch((e) => { console.warn(e); $('btnOrb').style.display = 'none'; });
+  }
   addEventListener('resize', () => { medir(); calcularZona(); });
   let verPanel = true;
   try { verPanel = localStorage.getItem('illari:manos:panel') !== '0'; } catch { /* sin almacenamiento */ }
-  if (!verPanel) mostrarPanel(false);
+  if (!verPanel && !$('orbitales').classList.contains('ver')) mostrarPanel(false);
   requestAnimationFrame(bucle);
   const b = $('btnEmpezar');
   b.disabled = false; b.textContent = 'Empezar';
