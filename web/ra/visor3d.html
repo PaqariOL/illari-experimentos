@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <title>Illari · Ver en 3D</title>
+  <script>self.ModelViewerElement = { dracoDecoderLocation: 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/' };</script>
   <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.3.1/dist/model-viewer.min.js"></script>
   <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); /* uso sin internet */</script>
   <style>
@@ -24,6 +25,18 @@
     #ar-btn { position: absolute; right: 12px; bottom: 70px; border: 0; border-radius: 20px; padding: 10px 14px;
               background: #1B2F6E; color: #fff; font-weight: bold; font-size: 14px; }
     #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+    /* ---- orbitales: diagrama de niveles ---- */
+    #orb { position: fixed; left: 8px; top: calc(var(--arriba) + 84px); width: 146px; z-index: 4; display: none;
+           background: rgba(255,255,255,.88); border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 11px; color: #111; }
+    #orb.abierto #orbCuerpo { display: block; }
+    #orbBoton { width: 100%; border: 0; background: none; padding: 8px 10px; font-weight: bold; font-size: 12px; text-align: left; color: #1B2F6E; }
+    #orbCuerpo { display: none; padding: 0 8px 8px; }
+    #orbCuerpo svg { display: block; width: 100%; height: auto; }
+    #orbCuerpo .nivel { cursor: pointer; }
+    #orbCuerpo .pie { margin-top: 4px; line-height: 1.35; color: #333; }
+    #orbCuerpo .pie b { color: #1B2F6E; }
+    #nota { position: fixed; left: 12px; right: 12px; bottom: 62px; text-align: center; font-size: 12px; color: #1d2b2f; display: none; pointer-events: none; }
+    #nota span { background: rgba(255,255,255,.8); padding: 4px 10px; border-radius: 10px; }
   </style>
 </head>
 <body>
@@ -35,6 +48,8 @@
     <button slot="ar-button" id="ar-btn">Ver en tu espacio</button>
   </model-viewer>
   <div id="selector"></div>
+  <div id="orb"><button id="orbBoton" type="button">▾ Niveles de energía</button><div id="orbCuerpo"></div></div>
+  <div id="nota"><span></span></div>
   <div id="error"></div>
 <script type="module">
   const q = new URLSearchParams(location.search);
@@ -63,7 +78,8 @@
           ...tema.modelos.filter((m) => m.archivo).map((m) => ({ ...m, etiqueta: m.nombre, url: new URL('../' + m.archivo, location.href).href })),
           ...tema.combinaciones.map((c) => ({ ...c, etiqueta: c.nombre, url: new URL('../' + c.archivo, location.href).href })),
         ]
-      : [{ etiqueta: mol.nombre, kb: mol.kb3d || 0, url: new URL(mol.modelo3d, location.href).href }];
+      : [{ etiqueta: mol.orbitales ? 'Molécula' : mol.nombre, kb: mol.kb3d || 0, url: new URL(mol.modelo3d, location.href).href },
+         ...(mol.orbitales?.modelos || []).map((o) => ({ etiqueta: o.nombre, kb: o.kb || 0, url: new URL(o.archivo, location.href).href, orbital: o }))];
     const sel = document.getElementById('selector');
     const mostrar = (i) => {
       const m = lista[i];
@@ -71,6 +87,7 @@
       visor.src = abs;
       visor.alt = m.etiqueta;
       sel.querySelectorAll('button').forEach((b, k) => b.classList.toggle('activo', k === i));
+      if (mol?.orbitales) marcarNivel(m.orbital?.nombre || null);
       window.ReactNativeWebView?.postMessage(JSON.stringify({ tipo: 'modelo', url: abs, nombre: m.etiqueta }));
     };
     lista.forEach((m, i) => {
@@ -92,7 +109,78 @@
       }
       if (anims.length) visor.play();
     });
-    mostrar(0);
+    // ---- orbitales: diagrama de niveles (toca un nivel calculado para verlo)
+    function marcarNivel() {}
+    if (mol?.orbitales) {
+      const o = mol.orbitales;
+      const caja = document.getElementById('orb');
+      caja.style.display = 'block';
+      if (innerHeight >= 700) caja.classList.add('abierto');
+      document.getElementById('orbBoton').onclick = () => {
+        caja.classList.toggle('abierto');
+        document.getElementById('orbBoton').textContent = (caja.classList.contains('abierto') ? '▾' : '▸') + ' Niveles de energía';
+      };
+      const conModelo = new Map(o.modelos.map((m) => [m.nombre, lista.findIndex((x) => x.orbital?.nombre === m.nombre)]));
+      // grupos de niveles degenerados (misma energía): se dibujan lado a lado
+      const grupos = [];
+      const eHomo = o.niveles.find((n) => n.nombre === 'HOMO')?.eV ?? 0;
+      const eLumo = o.niveles.find((n) => n.nombre === 'LUMO')?.eV ?? eHomo;
+      const visibles = o.niveles.filter((n) => (n.eV >= eHomo - 16 && n.eV <= eLumo + 12) || o.modelos.some((m) => m.nombre === n.nombre));
+      [...visibles].sort((a, b) => a.eV - b.eV).forEach((n) => {
+        const g = grupos.find((x) => Math.abs(x[0].eV - n.eV) < 0.02);
+        g ? g.push(n) : grupos.push([n]);
+      });
+      const W = 130, H = 200, margen = 12;
+      const min = Math.min(...visibles.map((n) => n.eV)), max = Math.max(...visibles.map((n) => n.eV));
+      const y = (e) => margen + (H - 2 * margen) * (1 - (e - min) / (max - min || 1));
+      const ns = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+      const el = (tag, at, padre = svg) => { const e = document.createElementNS(ns, tag); for (const k in at) e.setAttribute(k, at[k]); padre.appendChild(e); return e; };
+      el('line', { x1: 8, y1: margen - 6, x2: 8, y2: H - margen + 6, stroke: '#888', 'stroke-width': 1 });
+      el('text', { x: 11, y: margen - 2, 'font-size': 8, fill: '#666' }).textContent = 'E (eV)';
+      const lineas = {};
+      grupos.forEach((g) => {
+        const ancho = g.length > 1 ? 22 : 34, x0 = 52 - (g.length * (ancho + 4) - 4) / 2;
+        g.forEach((n, k) => {
+          const x = x0 + k * (ancho + 4), yy = y(n.eV);
+          const grupo = el('g', conModelo.has(n.nombre) ? { class: 'nivel' } : { 'pointer-events': 'none' });
+          // zona tocable más grande que la línea
+          if (conModelo.has(n.nombre)) el('rect', { x: x - 2, y: yy - 7, width: ancho + 4, height: 14, fill: 'transparent' }, grupo);
+          lineas[n.nombre] = el('line', { x1: x, y1: yy, x2: x + ancho, y2: yy, 'stroke-width': conModelo.has(n.nombre) ? 2.6 : 1.4,
+            stroke: conModelo.has(n.nombre) ? '#1B2F6E' : '#9aa' }, grupo);
+          if (n.ocupado) { // dos electrones: ↑↓
+            el('text', { x: x + ancho / 2 - 6, y: yy - 2, 'font-size': 9, fill: '#C62828' }, grupo).textContent = '↑';
+            el('text', { x: x + ancho / 2 + 1, y: yy - 2, 'font-size': 9, fill: '#C62828' }, grupo).textContent = '↓';
+          }
+          if (k === g.length - 1 && (/^(HOMO|LUMO)$/.test(n.nombre) || conModelo.has(n.nombre) || g.some((x) => /^(HOMO|LUMO)$/.test(x.nombre))))
+            el('text', { x: x + ancho + 4, y: yy + 3, 'font-size': 8.5, 'font-weight': conModelo.has(n.nombre) ? 'bold' : 'normal', fill: '#111' }, grupo)
+              .textContent = g.length > 1 ? (g.find((x) => /^(HOMO|LUMO)$/.test(x.nombre))?.nombre || n.nombre) + ' ×' + g.length : n.nombre;
+          if (conModelo.has(n.nombre)) grupo.onclick = () => mostrar(conModelo.get(n.nombre));
+        });
+      });
+      const cuerpo = document.getElementById('orbCuerpo');
+      cuerpo.appendChild(svg);
+      const homo = o.niveles.find((n) => n.nombre === 'HOMO'), lumo = o.niveles.find((n) => n.nombre === 'LUMO');
+      const pie = document.createElement('div'); pie.className = 'pie';
+      const linea = (t, b) => { const d = document.createElement('div'); if (b) { const x = document.createElement('b'); x.textContent = b; d.append(x, ' '); } d.append(t); pie.appendChild(d); };
+      if (homo && lumo) linea(`${(lumo.eV - homo.eV).toFixed(2)} eV`, 'HOMO–LUMO:');
+      linea(o.metodo, 'Método:');
+      linea('Toca un nivel en negrita para verlo.');
+      cuerpo.appendChild(pie);
+      const nota = document.getElementById('nota');
+      marcarNivel = (nombre) => {
+        Object.entries(lineas).forEach(([k, l]) => l.setAttribute('stroke', k === nombre ? '#E53935' : conModelo.has(k) ? '#1B2F6E' : '#9aa'));
+        const m = o.modelos.find((x) => x.nombre === nombre);
+        nota.style.display = m ? 'block' : 'none';
+        if (m) nota.firstChild.textContent = `${m.nombre}: ${m.eV.toFixed(2)} eV` +
+          (m.degenerado ? ` (= ${m.degenerado.join(', ')})` : '') + ' · rojo/azul: signo, no carga';
+      };
+    }
+    // ?orb=HOMO abre directamente ese orbital
+    const pedido = q.get('orb');
+    const inicio = pedido ? Math.max(0, lista.findIndex((x) => x.orbital?.nombre === pedido.toUpperCase())) : 0;
+    mostrar(inicio);
   }
 </script>
 </body>

@@ -135,6 +135,11 @@ async function lista() {
     // modelo para «Ver en 3D» (moléculas generadas desde SMILES)
     if (m && m.modelo3d) archivos.push([m.modelo3d, (m.kb3d || 150) * KB, 'molecula'], ['visor3d.html', 5 * KB],
       [CDN + '@google/model-viewer@4.3.1/dist/model-viewer.min.js', 1.07 * MB]);
+    // orbitales (comprimidos con Draco: hace falta su decodificador)
+    if (m && m.orbitales) {
+      m.orbitales.modelos.forEach((o) => archivos.push([o.archivo, (o.kb || 100) * KB, 'molecula']));
+      archivos.push([DRACO + 'draco_wasm_wrapper.js', 60 * KB], [DRACO + 'draco_decoder.wasm', 285 * KB]);
+    }
     // detector de manos: la versión que corresponde a este celular
     let simd = true;
     try { const { FilesetResolver } = await import(MEDIAPIPE + '/vision_bundle.mjs'); simd = await FilesetResolver.isSimdSupported(); } catch (e) {}
