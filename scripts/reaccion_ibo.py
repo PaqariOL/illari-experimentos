@@ -577,7 +577,13 @@ def glb_animado(simbolos, cuadros, res, elegidos, ruta: Path, paso_s=0.12):
     g.buffers[0].byteLength = len(blob)
     g.set_binary_blob(bytes(blob))
     g.save_binary(str(tmp))
-    return tmp, len(secuencia) * paso_s
+    # átomos del primer cuadro (coordenadas del .glb) y radio de toda la reacción: para «Con tus manos»
+    P0 = cuadros[0] - centro
+    m0 = P0.mean(0)
+    radio = max(float(np.linalg.norm(X - centro - m0, axis=1).max()) for X in cuadros) + 0.6
+    extra = {"atomos": [{"el": el, "x": round(float(p[0]), 3), "y": round(float(p[1]), 3), "z": round(float(p[2]), 3)}
+                        for el, p in zip(simbolos, P0)], "radio": round(radio, 2)}
+    return tmp, len(secuencia) * paso_s, extra
 
 
 def _etiquetas(res, simbolos, i, color):
@@ -613,7 +619,7 @@ def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: 
     archivo = archivo or f"reaccion-{nombre}.glb"
     ruta = carpeta / archivo
     ruta.parent.mkdir(parents=True, exist_ok=True)
-    tmp, dur = glb_animado(simbolos, cuadros, res, elegidos, ruta)
+    tmp, dur, extra = glb_animado(simbolos, cuadros, res, elegidos, ruta)
     try:
         subprocess.run(["gltf-transform", "draco", str(tmp), str(ruta)], check=True, capture_output=True)
         tmp.unlink()
@@ -623,6 +629,7 @@ def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: 
         "id": nombre, "titulo": titulo, "archivo": archivo, "kb": max(1, ruta.stat().st_size // 1024), "duracion": round(dur, 2),
         "cuadros": len(cuadros), "metodo": "HF/STO-3G // trayectoria interpolada",
         "orbitales": [_etiquetas(res, simbolos, i, COLORES[j % len(COLORES)][0]) for j, i in enumerate(elegidos)],
+        **extra,
     }
     print(f"  · reacción {titulo}: {time.time() - t:.0f} s, {datos['kb']} kB · "
           + "; ".join(f"{o['inicio']} → {o['fin']}" for o in datos["orbitales"]))
@@ -630,7 +637,7 @@ def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: 
 
 
 MAX_ATOMOS = 30
-VERSION = "r1"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
+VERSION = "r2"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
 CUADROS = 24
 
 
