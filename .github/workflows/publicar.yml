@@ -38,7 +38,7 @@ jobs:
 
       - name: Instalar dependencias
         run: |
-          pip install openpyxl beautifulsoup4 pillow reportlab rdkit trimesh pyscf scikit-image fast-simplification
+          pip install openpyxl beautifulsoup4 pillow reportlab rdkit trimesh pyscf scikit-image fast-simplification pygltflib
           npm install -g @gltf-transform/cli@4
 
       # Guarda los modelos ya comprimidos para no repetir el trabajo
