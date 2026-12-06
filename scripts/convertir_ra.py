@@ -305,10 +305,13 @@ def validar_sdf(texto: str) -> str | None:
 
 
 def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
-    """Hoja "Moléculas": Nombre | Archivo (.sdf) | Descripción | Grupo | Información | SMILES. Fila 2 = ejemplo.
+    """Hoja "Moléculas": Nombre | Archivo (.sdf) | Descripción | Grupo | Información | SMILES | Orbitales | Método orbitales.
+    Fila 2 = ejemplo.
 
     Si una fila tiene SMILES y el Archivo vacío, el .sdf y el modelo 3D (.glb, para «Ver en 3D»)
     se generan con smiles_a_modelo.py. Si tiene Archivo, se usa ese archivo (el SMILES se ignora).
+    Si además tiene «Orbitales» (p. ej. «HOMO, LUMO»), se calculan con orbitales.py (método por
+    defecto B3LYP/6-31G, o el de «Método orbitales») y se ven en «Ver en 3D» con su diagrama.
     """
     hoja = next((wb[n] for n in wb.sheetnames if _clave(n) == "moleculas"), None)
     if hoja is None:
@@ -319,6 +322,7 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
     c_desc, c_grupo = col("descripcion"), col("grupo")
     c_info = col("informacion", "info")
     c_smiles = col("smiles")
+    c_orb, c_met = col("orbitales"), col("metodo-orbitales", "metodo")
     if not c_nom or not c_arch:
         avisos.append('Moléculas: faltan las columnas "Nombre" y "Archivo (.sdf)".')
         return []
@@ -331,8 +335,10 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
         smiles = str(hoja.cell(r, c_smiles).value or "").strip() if c_smiles else ""
         if not nombre and not archivo and not smiles:
             continue
+        orb_txt = _texto(hoja.cell(r, c_orb).value) if c_orb else ""
+        met_txt = _texto(hoja.cell(r, c_met).value) if c_met else ""
         if nombre and not archivo and smiles:
-            entrada = _molecula_desde_smiles(r, nombre, smiles, carpeta, ids, avisos)
+            entrada = _molecula_desde_smiles(r, nombre, smiles, carpeta, ids, avisos, orb_txt, met_txt)
             if entrada:
                 entrada.update({
                     "descripcion": _texto(hoja.cell(r, c_desc).value) if c_desc else "",
@@ -362,7 +368,7 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
         ids.add(mid)
         carpeta.mkdir(parents=True, exist_ok=True)
         shutil.copy2(fuente, carpeta / fuente.name)
-        lista.append({
+        entrada = {
             "id": mid,
             "nombre": nombre,
             "archivo": f"moleculas/{fuente.name}",
@@ -370,12 +376,23 @@ def leer_moleculas(wb, destino: Path, avisos: list[str]) -> list[dict]:
             "grupo": (_texto(hoja.cell(r, c_grupo).value) if c_grupo else "") or "Moléculas",
             # texto corto que se ve dentro del simulador (puede tener varias líneas)
             "info": str(hoja.cell(r, c_info).value or "").strip() if c_info else "",
-        })
+        }
+        if orb_txt:  # orbitales desde el .sdf hecho a mano: también se arma su modelo para «Ver en 3D»
+            modelo = _modelo_desde_sdf(r, nombre, fuente, avisos)
+            if modelo:
+                firma, glb_c = modelo
+                datos = _orbitales(r, nombre, mid, firma, fuente, glb_c, orb_txt, met_txt, carpeta, avisos)
+                if datos:  # solo si hay orbitales se agrega también «Ver en 3D»
+                    shutil.copy2(glb_c, carpeta / f"{mid}.glb")
+                    entrada.update({"modelo3d": f"moleculas/{mid}.glb", "kb3d": max(1, round(glb_c.stat().st_size / 1024)),
+                                    "orbitales": datos})
+        lista.append(entrada)
     print(f"✔ {len(lista)} moléculas para «Con tus manos»")
     return lista
 
 
-def _molecula_desde_smiles(r: int, nombre: str, smiles: str, carpeta: Path, ids: set, avisos: list[str]) -> dict | None:
+def _molecula_desde_smiles(r: int, nombre: str, smiles: str, carpeta: Path, ids: set, avisos: list[str],
+                           orb_txt: str = "", met_txt: str = "") -> dict | None:
     """Genera <id>.sdf y <id>.glb desde el SMILES (con caché, para no recalcular en cada publicación)."""
     mid = _clave(nombre)
     if mid in ids:
@@ -402,7 +419,7 @@ def _molecula_desde_smiles(r: int, nombre: str, smiles: str, carpeta: Path, ids:
     carpeta.mkdir(parents=True, exist_ok=True)
     shutil.copy2(sdf_c, carpeta / f"{mid}.sdf")
     shutil.copy2(glb_c, carpeta / f"{mid}.glb")
-    return {
+    entrada = {
         "id": mid,
         "nombre": nombre,
         "archivo": f"moleculas/{mid}.sdf",
@@ -410,6 +427,79 @@ def _molecula_desde_smiles(r: int, nombre: str, smiles: str, carpeta: Path, ids:
         "kb3d": max(1, round(glb_c.stat().st_size / 1024)),
         "smiles": smiles,
     }
+    if orb_txt:
+        datos = _orbitales(r, nombre, mid, firma, sdf_c, glb_c, orb_txt, met_txt, carpeta, avisos)
+        if datos:
+            entrada["orbitales"] = datos
+    return entrada
+
+
+def _modelo_desde_sdf(r: int, nombre: str, fuente: Path, avisos: list[str]) -> tuple[str, Path] | None:
+    """Modelo de bolas y barras (.glb) desde un .sdf con coordenadas 3D (para los orbitales de filas sin SMILES)."""
+    try:
+        import smiles_a_modelo as sm
+        from rdkit import Chem, RDLogger
+    except ImportError:
+        avisos.append("Moléculas: para calcular orbitales hace falta instalar rdkit y trimesh.")
+        return None
+    RDLogger.DisableLog("rdApp.*")
+    texto = fuente.read_bytes()
+    firma = hashlib.sha1(b"sdf-v1|" + texto).hexdigest()[:16]
+    glb_c = CACHE / f"sdf-{firma}.glb"
+    if not glb_c.is_file():
+        mol = Chem.MolFromMolFile(str(fuente), removeHs=False)
+        if mol is None or not mol.GetNumConformers():
+            avisos.append(f"Moléculas, fila {r} ('{nombre}'): el archivo no tiene coordenadas 3D legibles — "
+                          "sin orbitales (usa la columna SMILES).")
+            return None
+        if not any(a.GetSymbol() == "H" for a in mol.GetAtoms()) and any(a.GetTotalNumHs() for a in mol.GetAtoms()):
+            avisos.append(f"Moléculas, fila {r} ('{nombre}'): el archivo no tiene hidrógenos — sin orbitales (usa la columna SMILES).")
+            return None
+        CACHE.mkdir(exist_ok=True)
+        sm.a_glb(mol, glb_c)
+    return firma, glb_c
+
+
+def _orbitales(r: int, nombre: str, mid: str, firma_mol: str, sdf_c: Path, glb_c: Path, orb_txt: str, met_txt: str,
+               carpeta: Path, avisos: list[str]) -> dict | None:
+    """Calcula (o toma de la caché) los orbitales pedidos y copia sus .glb (comprimidos) a moleculas/."""
+    try:
+        import orbitales as orb
+    except ImportError:
+        avisos.append("Moléculas: para calcular orbitales hace falta instalar pyscf y scikit-image "
+                      "(pip install pyscf scikit-image fast-simplification).")
+        return None
+    try:
+        pedidos = orb.leer_pedidos(orb_txt)
+        metodo = orb.leer_metodo(met_txt)[0]
+    except orb.ErrorOrbitales as e:
+        avisos.append(f"Moléculas, fila {r} ('{nombre}'): {e} — se publica sin orbitales.")
+        return None
+    firma = hashlib.sha1(f"{orb.VERSION}|{firma_mol}|{metodo}|{','.join(pedidos)}".encode("utf-8")).hexdigest()[:16]
+    cache = CACHE / f"orb-{firma}"
+    info = cache / "datos.json"
+    if not info.is_file():
+        cache.mkdir(parents=True, exist_ok=True)
+        inicio = time.time()
+        try:
+            datos = orb.calcular(sdf_c, glb_c, pedidos, metodo, cache, mid)
+        except orb.ErrorOrbitales as e:
+            avisos.append(f"Moléculas, fila {r} ('{nombre}'): orbitales — {e}. Se publica sin orbitales.")
+            shutil.rmtree(cache, ignore_errors=True)
+            return None
+        except Exception as e:  # noqa: BLE001
+            avisos.append(f"Moléculas, fila {r} ('{nombre}'): no se pudieron calcular los orbitales ({e}).")
+            shutil.rmtree(cache, ignore_errors=True)
+            return None
+        print(f"  · orbitales de {nombre} ({metodo}): {time.time() - inicio:.0f} s")
+        info.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+    datos = json.loads(info.read_text(encoding="utf-8"))
+    for m in datos["modelos"]:
+        comprimido = comprimir((cache / m["archivo"]).read_bytes(), avisos, m["archivo"])
+        (carpeta / m["archivo"]).write_bytes(comprimido)
+        m["kb"] = max(1, round(len(comprimido) / 1024))
+        m["archivo"] = f"moleculas/{m['archivo']}"
+    return datos
 
 
 def leer_rutas(wb, destino: Path, avisos: list[str], temas: list[dict], moleculas: list[dict]) -> list[dict]:
