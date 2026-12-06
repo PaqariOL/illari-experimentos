@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Reacción · Illari OpenLab</title>
+  <!-- PROTOTIPO: orbitales que cambian durante una reacción (IBO). ?r=sn2 · ?r=ceto_enol -->
+  <script>self.ModelViewerElement = { dracoDecoderLocation: 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/' };</script>
+  <script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.3.1/dist/model-viewer.min.js"></script>
+  <style>
+    :root { --fondo: #B8E3E9; --azul: #1B2F6E; --boton: #95B3B8; }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; background: var(--fondo); font-family: system-ui, -apple-system, Roboto, sans-serif; color: #111; overflow: hidden; }
+    model-viewer { position: fixed; left: 0; right: 0; top: 104px; bottom: calc(118px + env(safe-area-inset-bottom)); width: 100%; height: auto; --poster-color: transparent; }
+    #titulo { position: fixed; top: 14px; left: 12px; right: 12px; text-align: center; font-weight: 800; font-size: 18px; color: var(--azul); pointer-events: none; }
+    #leyenda { position: fixed; top: 48px; left: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: none; }
+    .item { background: rgba(255,255,255,.85); border-radius: 12px; padding: 4px 10px; font-size: 12.5px; display: flex; align-items: center; gap: 7px; }
+    .punto { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+    #controles { position: fixed; left: 12px; right: 12px; bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 10px; align-items: center;
+                 background: rgba(255,255,255,.88); border-radius: 16px; padding: 10px 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+    #play { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--azul); color: #fff; font-size: 18px; flex: none; }
+    #barra { flex: 1; accent-color: var(--azul); height: 28px; }
+    .extremos { display: flex; justify-content: space-between; font-size: 11px; color: #333; margin-top: -4px; }
+    #pie { position: fixed; left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); text-align: center; font-size: 11px; color: #37474F; pointer-events: none; }
+    #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  </style>
+</head>
+<body>
+  <model-viewer id="visor" camera-controls touch-action="pan-y" shadow-intensity="0.6" exposure="1.05" ar ar-modes="scene-viewer webxr quick-look"
+                interaction-prompt="none" animation-name="reaccion"></model-viewer>
+  <div id="titulo"></div>
+  <div id="leyenda"></div>
+  <div id="pie"></div>
+  <div id="controles">
+    <button id="play" type="button" aria-label="Pausar">❚❚</button>
+    <div style="flex:1">
+      <input id="barra" type="range" min="0" max="1" step="0.001" value="0" aria-label="Avance de la reacción" style="width:100%" />
+      <div class="extremos"><span>Reactivos</span><span>Productos</span></div>
+    </div>
+  </div>
+  <div id="error"></div>
+<script type="module">
+  const q = new URLSearchParams(location.search);
+  const visor = document.getElementById('visor');
+  const barra = document.getElementById('barra');
+  const play = document.getElementById('play');
+  const fallo = (t) => { const e = document.getElementById('error'); e.textContent = t; e.style.display = 'flex'; };
+  let datos;
+  try {
+    const lista = await (await fetch('reacciones.json')).json();
+    datos = lista.find((r) => r.id === (q.get('r') || lista[0].id));
+  } catch { fallo('No se pudo cargar la reacción. Revisa tu conexión.'); }
+  if (datos) {
+    document.getElementById('titulo').textContent = datos.titulo;
+    document.title = datos.titulo + ' · Illari OpenLab';
+    const leyenda = document.getElementById('leyenda');
+    datos.orbitales.forEach((o) => {
+      const d = document.createElement('div'); d.className = 'item';
+      const p = document.createElement('span'); p.className = 'punto'; p.style.background = o.color;
+      d.append(p, `${o.inicio} → ${o.fin}`);
+      leyenda.appendChild(d);
+    });
+    document.getElementById('pie').textContent = 'Orbitales localizados (IBO) · ' + datos.metodo + ' · solo ilustrativo';
+    visor.src = datos.archivo;
+    // la animación va y vuelve: la barra muestra solo la ida (reactivos → productos)
+    const ida = () => datos.duracion / 2 + 0.06;
+    let tocando = false;
+    visor.addEventListener('load', () => visor.play({ repetitions: Infinity }));
+    const marcar = () => {
+      if (!tocando && visor.duration) {
+        const t = visor.currentTime % visor.duration;
+        barra.value = t <= ida() ? t / ida() : Math.max(0, (visor.duration - t) / ida());
+      }
+      requestAnimationFrame(marcar);
+    };
+    requestAnimationFrame(marcar);
+    barra.addEventListener('input', () => { tocando = true; visor.pause(); play.textContent = '▶'; visor.currentTime = Number(barra.value) * ida(); });
+    barra.addEventListener('change', () => { tocando = false; });
+    play.onclick = () => {
+      if (visor.paused) { visor.play({ repetitions: Infinity }); play.textContent = '❚❚'; play.setAttribute('aria-label', 'Pausar'); }
+      else { visor.pause(); play.textContent = '▶'; play.setAttribute('aria-label', 'Reproducir'); }
+    };
+  }
+</script>
+</body>
+</html>
