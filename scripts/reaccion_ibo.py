@@ -138,6 +138,9 @@ def _hacia_afuera(X, i, vecinos, lejos=None):
         d = -V.sum(0)
         if np.linalg.norm(d) < 0.3 * np.linalg.norm(V, axis=1).mean():  # vecinos en un plano (sp2): perpendicular
             d = np.cross(V[0], V[1])
+            if np.linalg.norm(d) < 1e-6:  # vecinos en línea (CO₂, alquinos): cualquier perpendicular
+                e = np.eye(3)[np.argmin(np.abs(V[0]))]
+                d = np.cross(V[0], e)
     elif len(vecinos) == 1:
         d = X[i] - X[vecinos[0]]
     else:
