@@ -70,6 +70,276 @@ def geometria_desde_smiles_mapeado(smiles: str, semilla: int = 7, diedros=()):
     return [m.GetAtomWithIdx(i).GetSymbol() for i in orden], pos[orden]
 
 
+class ErrorReaccion(Exception):
+    """Mensaje para el docente (aviso en la publicación)."""
+
+
+def _mol_mapeada(smiles: str):
+    """SMILES con mapa en todos los átomos pesados; los H pueden ir explícitos con mapa ([H:7]) o implícitos."""
+    from rdkit import Chem
+
+    p = Chem.SmilesParserParams()
+    p.removeHs = False
+    m = Chem.MolFromSmiles(smiles.strip(), p)
+    if m is None:
+        raise ErrorReaccion(f"SMILES no válido: {smiles}")
+    return m
+
+
+def _completar_h(r, p):
+    """Agrega los H implícitos con números de mapa nuevos, iguales en reactivo y producto si el átomo pesado
+    conserva su número de H (los H que migran deben ir explícitos y mapeados)."""
+    from rdkit import Chem
+
+    r, p = Chem.AddHs(r), Chem.AddHs(p)
+    usados = {a.GetAtomMapNum() for m in (r, p) for a in m.GetAtoms() if a.GetAtomMapNum()}
+    sig = max(usados or {0}) + 1
+    # H sin mapa en el reactivo: se numeran por átomo pesado
+    for m_r, m_p in ((r, p),):
+        for a in m_r.GetAtoms():
+            if a.GetAtomMapNum():
+                continue
+            pesado = a.GetNeighbors()[0].GetAtomMapNum()
+            # el H equivalente del producto: un H sin mapa del mismo átomo pesado
+            cand = [b for b in m_p.GetAtoms() if b.GetSymbol() == "H" and not b.GetAtomMapNum()
+                    and b.GetNeighbors() and b.GetNeighbors()[0].GetAtomMapNum() == pesado]
+            if not cand:
+                raise ErrorReaccion("hay un H implícito que cambia de átomo: escríbelo explícito con su mapa, por ejemplo [H:9]")
+            a.SetAtomMapNum(sig)
+            cand[0].SetAtomMapNum(sig)
+            sig += 1
+    if any(not b.GetAtomMapNum() for b in p.GetAtoms()):
+        raise ErrorReaccion("el reactivo y el producto no tienen los mismos átomos (revisa los números de mapa y los H)")
+    return r, p
+
+
+def _rot_entre(u, v):
+    """Matriz de rotación que lleva la dirección u a la dirección v."""
+    u, v = u / np.linalg.norm(u), v / np.linalg.norm(v)
+    c = float(u @ v)
+    if c > 0.9999:
+        return np.eye(3)
+    if c < -0.9999:
+        e = np.array([1.0, 0, 0]) if abs(u[0]) < 0.9 else np.array([0, 1.0, 0])
+        w = np.cross(u, e); w /= np.linalg.norm(w)
+        return 2 * np.outer(w, w) - np.eye(3)
+    w = np.cross(u, v); s_ = np.linalg.norm(w); w /= s_
+    K = np.array([[0, -w[2], w[1]], [w[2], 0, -w[0]], [-w[1], w[0], 0]])
+    return np.eye(3) + s_ * K + (1 - c) * K @ K
+
+
+def _hacia_afuera(X, i, vecinos, lejos=None):
+    """Dirección por la que el átomo i «ofrece» un enlace: opuesta al enlace que se rompe (ataque por detrás),
+    o perpendicular a sus vecinos si es plano, o contraria a ellos."""
+    if lejos is not None:
+        d = X[i] - X[lejos]
+    elif len(vecinos) >= 2:
+        V = X[vecinos] - X[i]
+        d = -V.sum(0)
+        if np.linalg.norm(d) < 0.3 * np.linalg.norm(V, axis=1).mean():  # vecinos en un plano (sp2): perpendicular
+            d = np.cross(V[0], V[1])
+    elif len(vecinos) == 1:
+        d = X[i] - X[vecinos[0]]
+    else:
+        d = np.array([0, 0, 1.0])
+    return d / np.linalg.norm(d)
+
+
+def _conformeros(m, cambian: list[tuple[int, int]], n: int, semilla: int, rompen_aqui=()):
+    """
+    Conformaciones 3D; los pares en `cambian` (enlaces que se forman o rompen) quedan a ~2,8 Å.
+    Si la molécula tiene varios fragmentos (p. ej. F⁻ + CH₃Cl), cada uno se arma por separado y luego se
+    acercan por los átomos que se van a unir. `rompen_aqui`: enlaces de esta misma molécula que se rompen
+    (para atacar por el lado opuesto, como en una SN2).
+    """
+    from rdkit import Chem
+    from rdkit import DistanceGeometry
+    from rdkit.Chem import AllChem, rdDistGeom
+
+    frags = Chem.GetMolFrags(m, asMols=False, sanitizeFrags=False)
+    if len(frags) == 1:
+        params = AllChem.ETKDGv3()
+        params.randomSeed = semilla
+        params.useRandomCoords = True
+        if cambian:
+            bm = rdDistGeom.GetMoleculeBoundsMatrix(m)
+            for i, j in cambian:
+                a, b = min(i, j), max(i, j)
+                bm[a][b], bm[b][a] = 3.0, 2.6  # superior en [menor][mayor], inferior en [mayor][menor]
+            DistanceGeometry.DoTriangleSmoothing(bm)
+            params.SetBoundsMat(bm)
+            params.useExpTorsionAnglePrefs = False
+            params.useBasicKnowledge = True
+        ids = list(AllChem.EmbedMultipleConfs(m, numConfs=n, params=params))
+        if not ids:
+            raise ErrorReaccion("RDKit no pudo armar la geometría 3D")
+        return [m.GetConformer(c).GetPositions() for c in ids]
+
+    # varios fragmentos: se arman por separado y se acercan
+    piezas = Chem.GetMolFrags(m, asMols=True, sanitizeFrags=True, frags=None)
+    indices = Chem.GetMolFrags(m, asMols=False)
+    if len(piezas) > 2:
+        raise ErrorReaccion("por ahora se admiten como máximo dos fragmentos (dos reactivos o dos productos)")
+    confs_piezas = []
+    unidos = lambda i, j: m.GetBondBetweenAtoms(int(i), int(j)) is not None  # noqa: E731
+    for k, pz in enumerate(piezas):
+        if pz.GetNumAtoms() == 1:
+            confs_piezas.append([np.zeros((1, 3))] * n)
+            continue
+        prm = AllChem.ETKDGv3()
+        prm.randomSeed = semilla + 17 * k
+        # dos átomos de esta pieza que se unen a dos átomos vecinos de la otra (p. ej. los extremos del dieno en
+        # una Diels–Alder) deben quedar cerca entre sí: así el dieno se arma en s-cis
+        local = {g: l for l, g in enumerate(indices[k])}
+        mios = [(a_, b_) for a_, b_ in cambian if a_ in local or b_ in local]
+        mios = [(a_, b_) if a_ in local else (b_, a_) for a_, b_ in mios]
+        restr = [(local[a1], local[a2]) for x, (a1, b1) in enumerate(mios) for (a2, b2) in mios[x + 1:] if unidos(b1, b2)]
+        if restr:
+            bm = rdDistGeom.GetMoleculeBoundsMatrix(pz)
+            for i_, j_ in restr:
+                lo_, hi_ = min(i_, j_), max(i_, j_)
+                bm[lo_][hi_], bm[hi_][lo_] = 3.3, 2.4
+            DistanceGeometry.DoTriangleSmoothing(bm)
+            prm.SetBoundsMat(bm)
+            prm.useRandomCoords = True
+            prm.useExpTorsionAnglePrefs = False
+        ids = list(AllChem.EmbedMultipleConfs(pz, numConfs=n, params=prm))
+        if not ids:
+            raise ErrorReaccion("RDKit no pudo armar la geometría 3D de un fragmento")
+        if not restr:  # (con restricciones no se optimiza: el campo de fuerza las desharía)
+            try:
+                AllChem.MMFFOptimizeMoleculeConfs(pz)
+            except Exception:
+                pass
+        confs_piezas.append([pz.GetConformer(c).GetPositions() for c in ids])
+    pares = [(i, j) if i in indices[0] else (j, i) for i, j in cambian]  # (átomo del fragmento 0, átomo del 1)
+    if not pares:
+        raise ErrorReaccion("los dos fragmentos no se unen ni se separan en la reacción")
+    vec = lambda i: [b.GetIdx() for b in m.GetAtomWithIdx(i).GetNeighbors()]  # noqa: E731
+    roto = {i: j for a, b in rompen_aqui for i, j in ((a, b), (b, a))}
+    salida = []
+    for c in range(n):
+        X = np.zeros((m.GetNumAtoms(), 3))
+        A = confs_piezas[0][c % len(confs_piezas[0])]
+        B = confs_piezas[1][(c * 7 + 3) % len(confs_piezas[1])]
+        X[list(indices[0])] = A
+        Y = np.zeros_like(X)
+        Y[list(indices[1])] = B
+        # puntos objetivo: cada átomo del fragmento 1 a 2,8 Å de su pareja, por el lado libre de la pareja
+        obj = [X[i] + 2.8 * _hacia_afuera(X, i, vec(i), roto.get(i)) for i, _ in pares]
+        js = [j for _, j in pares]
+        if len(pares) == 1:
+            j = js[0]
+            dir_frag = _hacia_afuera(Y, j, vec(j), roto.get(j))  # lado libre del átomo j
+            R = _rot_entre(dir_frag, X[pares[0][0]] - obj[0])  # el lado libre de j mira hacia su pareja
+            Yj = Y[j].copy()
+            for k in indices[1]:
+                Y[k] = (R @ (Y[k] - Yj)) + obj[0]
+        else:
+            P = np.array([Y[j] for j in js]); Q = np.array(obj)
+            pc, qc = P.mean(0), Q.mean(0)
+            U, _, Vt = np.linalg.svd((P - pc).T @ (Q - qc))
+            d = np.sign(np.linalg.det(Vt.T @ U.T))
+            R = Vt.T @ np.diag([1, 1, d]) @ U.T
+            for k in indices[1]:
+                Y[k] = R @ (Y[k] - pc) + qc
+        X[list(indices[1])] = Y[list(indices[1])]
+        salida.append(X)
+    return salida
+
+
+def geometrias_desde_smiles(reactivo: str, producto: str, n_conf: int = 24, semilla: int = 11):
+    """
+    Reactivo y producto (SMILES con números de mapa) → (símbolos, geometría del reactivo, del producto) en el mismo
+    orden de átomos. Los enlaces que se forman quedan a ~2,8 Å en el reactivo y los que se rompen, a ~2,8 Å en el
+    producto. De todas las conformaciones se elige el par que menos se mueve y que no choca a mitad de camino.
+    """
+    from rdkit import Chem
+
+    r0, p0 = _mol_mapeada(reactivo), _mol_mapeada(producto)
+    explicitos = {a.GetAtomMapNum() for a in r0.GetAtoms() if a.GetAtomMapNum()}
+    r, p = _completar_h(r0, p0)
+    mapa_r = {a.GetAtomMapNum(): a.GetIdx() for a in r.GetAtoms()}
+    mapa_p = {a.GetAtomMapNum(): a.GetIdx() for a in p.GetAtoms()}
+    if set(mapa_r) != set(mapa_p) or len(mapa_r) != r.GetNumAtoms():
+        raise ErrorReaccion("los números de mapa deben ser únicos y los mismos en reactivo y producto")
+    orden = sorted(mapa_r)
+    simb_r = [r.GetAtomWithIdx(mapa_r[k]).GetSymbol() for k in orden]
+    if simb_r != [p.GetAtomWithIdx(mapa_p[k]).GetSymbol() for k in orden]:
+        raise ErrorReaccion("un mismo número de mapa tiene elementos distintos en reactivo y producto")
+    enl = lambda m, mapa: {tuple(sorted((m.GetAtomWithIdx(b.GetBeginAtomIdx()).GetAtomMapNum(),  # noqa: E731
+                                         m.GetAtomWithIdx(b.GetEndAtomIdx()).GetAtomMapNum()))) for b in m.GetBonds()}
+    er, ep = enl(r, mapa_r), enl(p, mapa_p)
+    forman, rompen = ep - er, er - ep
+    cr = _conformeros(r, [(mapa_r[a], mapa_r[b]) for a, b in forman], n_conf, semilla,
+                      rompen_aqui=[(mapa_r[a], mapa_r[b]) for a, b in rompen])
+    cp = _conformeros(p, [(mapa_p[a], mapa_p[b]) for a, b in rompen], n_conf, semilla + 1,
+                      rompen_aqui=[(mapa_p[a], mapa_p[b]) for a, b in forman])
+    ir = [mapa_r[k] for k in orden]
+    ip = [mapa_p[k] for k in orden]
+    pesados = [i for i, s_ in enumerate(simb_r) if s_ != "H"]
+    # H agregados automáticamente sobre un mismo átomo: son intercambiables (se emparejan por cercanía)
+    grupos = {}
+    for k in orden:
+        if k in explicitos:
+            continue
+        a = r.GetAtomWithIdx(mapa_r[k])
+        grupos.setdefault(a.GetNeighbors()[0].GetAtomMapNum(), []).append(orden.index(k))
+    grupos = [g for g in grupos.values() if len(g) > 1]
+
+    def emparejar_h(A, B):
+        from scipy.optimize import linear_sum_assignment
+        B = B.copy()
+        for g in grupos:
+            Dg = np.linalg.norm(A[g][:, None] - B[g][None], axis=2)
+            _, col = linear_sum_assignment(Dg)
+            B[g] = B[[g[c] for c in col]]
+        return B
+    mejor, mejor_puntaje = None, np.inf
+    for A in cr:
+        A = A[ir]
+        for B in cp:
+            B = kabsch(A, B[ip])
+            if grupos:
+                B = kabsch(A, emparejar_h(A, B))
+            rmsd = np.sqrt(((A - B) ** 2).sum(1).mean())
+            # distancia mínima entre átomos no enlazados a mitad de camino (evita trayectorias que chocan)
+            M = (A + B) / 2
+            D = np.linalg.norm(M[:, None] - M[None], axis=2) + np.eye(len(M)) * 9
+            for a, b in er | ep:
+                i, j = orden.index(a), orden.index(b)
+                D[i, j] = D[j, i] = 9
+            choque = max(0.0, 1.6 - D[np.ix_(pesados, pesados)].min()) + max(0.0, 0.9 - D.min())
+            puntaje = rmsd + 6 * choque
+            if puntaje < mejor_puntaje:
+                mejor, mejor_puntaje = (A, B), puntaje
+    carga = Chem.GetFormalCharge(r)
+    return simb_r, mejor[0], mejor[1], carga
+
+
+def leer_xyz(ruta: Path):
+    """Archivo .xyz con uno o más cuadros (la trayectoria). Devuelve (símbolos, [coordenadas])."""
+    lineas = ruta.read_text(encoding="utf-8", errors="replace").splitlines()
+    cuadros, simbolos, i = [], None, 0
+    while i < len(lineas):
+        if not lineas[i].strip():
+            i += 1
+            continue
+        n = int(lineas[i].split()[0])
+        bloque = lineas[i + 2:i + 2 + n]
+        s = [l.split()[0].capitalize() for l in bloque]
+        X = np.array([[float(v) for v in l.split()[1:4]] for l in bloque])
+        if simbolos is None:
+            simbolos = s
+        elif s != simbolos:
+            raise ErrorReaccion("los cuadros del .xyz no tienen los mismos átomos en el mismo orden")
+        cuadros.append(X)
+        i += 2 + n
+    if not cuadros:
+        raise ErrorReaccion("el .xyz está vacío")
+    return simbolos, cuadros
+
+
 def sn2_f_ch3cl(n: int):
     """F⁻ + CH₃Cl → CH₃F + Cl⁻ (ataque por detrás, inversión de Walden). Eje del ataque = z."""
     simbolos = ["C", "F", "Cl", "H", "H", "H"]
@@ -144,20 +414,22 @@ def describir(pob, simbolos, i):
 
 
 # ---------------------------------------------------------------- dibujo (.glb animado)
-COLORES = [(0xF5A000, 0x7B3FA0), (0x22B573, 0xE8437A), (0x1E9BD7, 0xD35400)]
+COLORES = [(0xF5A000, 0x7B3FA0), (0x22B573, 0xE8437A), (0x1E9BD7, 0x8D6E63)]
 ISO_IBO = 0.07
 PUNTOS = 56
 CARAS = 2500
 
 
 def etiqueta(pob, simbolos, i):
-    """«par libre de F» / «enlace C–Cl» según en qué átomos está el orbital."""
-    v = pob[i]
-    at = [a for a in np.argsort(-v) if v[a] > 0.22][:2]
+    """«par libre de F» / «enlace C–Cl» / «enlace C=C» (si hay 2 orbitales entre esos átomos) / «enlace C≡C»."""
+    at = tuple(sorted([a for a in np.argsort(-pob[i]) if pob[i][a] > 0.22][:2]))
     if len(at) == 1:
         return f"par libre de {simbolos[at[0]]}"
-    a, b = sorted(at)
-    return f"enlace {simbolos[a]}–{simbolos[b]}"
+    if len(at) == 0:
+        return "orbital deslocalizado"
+    iguales = sum(1 for k in range(len(pob)) if tuple(sorted([a for a in np.argsort(-pob[k]) if pob[k][a] > 0.22][:2])) == at)
+    sep = {1: "–", 2: "=", 3: "≡"}.get(iguales, "–")
+    return f"enlace {simbolos[at[0]]}{sep}{simbolos[at[1]]}"
 
 
 def _material(color, alfa=1.0):
@@ -177,7 +449,7 @@ def bolas_y_barras(simbolos, X, centro):
 
     P = X - centro
     mallas = []
-    base = trimesh.creation.icosphere(subdivisions=2, radius=1.0)
+    base = trimesh.creation.icosphere(subdivisions=1, radius=1.0)  # liviana: se repite en cada cuadro
     for el in sorted(set(simbolos)):
         color, radio = ELEMENTOS.get(el, (COLOR_OTRO, RADIO_OTRO))
         partes = [base.copy().apply_scale(radio).apply_translation(P[i]) for i, s in enumerate(simbolos) if s == el]
@@ -305,38 +577,87 @@ def glb_animado(simbolos, cuadros, res, elegidos, ruta: Path, paso_s=0.12):
     return tmp, len(secuencia) * paso_s
 
 
-def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path):
+def _etiquetas(res, simbolos, i, color):
+    """Inicio y fin del orbital. Si se leen igual (p. ej. «enlace H–O → enlace H–O» en una transferencia de
+    protón), se numeran los átomos para que se vea que cambió de lugar."""
+    ini, fin = etiqueta(res[0]["pob"], simbolos, i), etiqueta(res[-1]["pob"], simbolos, i)
+    if ini == fin:
+        def numerada(pob):
+            at = sorted([a for a in np.argsort(-pob[i]) if pob[i][a] > 0.22][:2])
+            return " y ".join(f"{simbolos[a]}{a + 1}" for a in at)
+        ini, fin = f"{ini} ({numerada(res[0]['pob'])})", f"{fin} ({numerada(res[-1]['pob'])})"
+    return {"color": "#%06X" % color, "inicio": ini, "fin": fin}
+
+
+def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: str | None = None) -> dict:
+    """Calcula los IBO de la trayectoria y escribe el .glb animado (comprimido con Draco). Devuelve los datos para el catálogo."""
     import subprocess
     import time
 
+    if len(simbolos) > MAX_ATOMOS:
+        raise ErrorReaccion(f"tiene {len(simbolos)} átomos; el máximo para una reacción es {MAX_ATOMOS}")
+    if any(el not in RADIO_COV for el in simbolos):
+        raise ErrorReaccion("por ahora solo elementos H, C, N, O, F, P, S, Cl")
+    electrones = sum({"H": 1, "C": 6, "N": 7, "O": 8, "F": 9, "P": 15, "S": 16, "Cl": 17}[el] for el in simbolos) - carga
+    if electrones % 2:
+        raise ErrorReaccion("tiene un número impar de electrones (radical): revisa la carga")
     t = time.time()
     res = ibos_por_cuadro(simbolos, cuadros, carga)
     seguir(res)
     elegidos, cambio = mas_cambian(res)
-    ruta = carpeta / f"reaccion-{nombre}.glb"  # junto a reaccion.html (web/ra/ se publica sin subcarpetas)
+    if not elegidos:
+        raise ErrorReaccion("ningún orbital cambia de lugar: revisa que reactivo y producto sean distintos")
+    archivo = archivo or f"reaccion-{nombre}.glb"
+    ruta = carpeta / archivo
+    ruta.parent.mkdir(parents=True, exist_ok=True)
     tmp, dur = glb_animado(simbolos, cuadros, res, elegidos, ruta)
-    subprocess.run(["gltf-transform", "draco", str(tmp), str(ruta)], check=True, capture_output=True)
-    kb_sin = tmp.stat().st_size // 1024
-    tmp.unlink()
+    try:
+        subprocess.run(["gltf-transform", "draco", str(tmp), str(ruta)], check=True, capture_output=True)
+        tmp.unlink()
+    except Exception:  # sin gltf-transform: se publica sin comprimir
+        tmp.replace(ruta)
     datos = {
-        "id": nombre, "titulo": titulo, "archivo": ruta.name, "kb": ruta.stat().st_size // 1024, "duracion": round(dur, 2),
+        "id": nombre, "titulo": titulo, "archivo": archivo, "kb": max(1, ruta.stat().st_size // 1024), "duracion": round(dur, 2),
         "cuadros": len(cuadros), "metodo": "HF/STO-3G // trayectoria interpolada",
-        "orbitales": [{"color": "#%06X" % COLORES[j % len(COLORES)][0],
-                       "inicio": etiqueta(res[0]["pob"], simbolos, i), "fin": etiqueta(res[-1]["pob"], simbolos, i)}
-                      for j, i in enumerate(elegidos)],
+        "orbitales": [_etiquetas(res, simbolos, i, COLORES[j % len(COLORES)][0]) for j, i in enumerate(elegidos)],
     }
-    print(f"{nombre}: {time.time() - t:.0f} s · {kb_sin} kB → {datos['kb']} kB con Draco · "
+    print(f"  · reacción {titulo}: {time.time() - t:.0f} s, {datos['kb']} kB · "
           + "; ".join(f"{o['inicio']} → {o['fin']}" for o in datos["orbitales"]))
     return datos
+
+
+MAX_ATOMOS = 30
+VERSION = "r1"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
+CUADROS = 24
+
+
+def trayectoria(reactivo: str = "", producto: str = "", xyz: Path | None = None, cuadros: int = CUADROS):
+    """(símbolos, cuadros, carga) desde dos SMILES con mapa, o desde un .xyz (si tiene 2 cuadros, se interpola)."""
+    if xyz is not None:
+        simbolos, lista = leer_xyz(xyz)
+        if len(lista) == 1:
+            raise ErrorReaccion("el .xyz tiene una sola estructura; necesita al menos reactivo y producto")
+        if len(lista) == 2:
+            lista = interpolar(lista[0], lista[1], cuadros)
+        elif len(lista) > 40:  # trayectorias largas (IRC): se toman 40 cuadros repartidos
+            idx = np.linspace(0, len(lista) - 1, 40).round().astype(int)
+            lista = [lista[k] for k in idx]
+        return simbolos, lista, None
+    simbolos, A, B, carga = geometrias_desde_smiles(reactivo, producto)
+    return simbolos, interpolar(A, B, cuadros), carga
 
 
 if __name__ == "__main__":
     carpeta = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
     carpeta.mkdir(parents=True, exist_ok=True)
+    pruebas = [
+        ("sn2", "Sustitución SN2: F⁻ + CH₃Cl", "[F-:1].[CH3:2][Cl:3]", "[F:1][CH3:2].[Cl-:3]"),
+        ("ceto_enol", "Tautomería cetona–enol", "[CH2:1]([H:4])[CH:2]=[O:3]", "[CH2:1]=[CH:2][O:3][H:4]"),
+        ("diels_alder", "Diels–Alder: butadieno + eteno", "[CH2:1]=[CH:2][CH:3]=[CH2:4].[CH2:5]=[CH2:6]",
+         "[CH2:1]1[CH:2]=[CH:3][CH2:4][CH2:5][CH2:6]1"),
+    ]
     salida = []
-    simb, cuadros, carga = sn2_f_ch3cl(24)
-    salida.append(construir("sn2", simb, cuadros, carga, "Sustitución SN2: F⁻ + CH₃Cl", carpeta))
-    sa, A = geometria_desde_smiles_mapeado("[C:1]([H:4])([H:5])([H:6])[C:2](=[O:3])[H:7]", diedros=[(4, 1, 2, 3, 0)])
-    sb, B = geometria_desde_smiles_mapeado("[C:1]([H:5])([H:6])=[C:2]([O:3][H:4])[H:7]", diedros=[(4, 3, 2, 1, 0)])
-    salida.append(construir("ceto_enol", sa, interpolar(A, B, 24), 0, "Tautomería cetona–enol", carpeta))
+    for nombre, titulo, r, p in pruebas:
+        simb, cuadros, carga = trayectoria(r, p)
+        salida.append(construir(nombre, simb, cuadros, carga, titulo, carpeta, f"reacciones/{nombre}.glb"))
     (carpeta / "reacciones.json").write_text(json.dumps(salida, ensure_ascii=False, indent=1), encoding="utf-8")

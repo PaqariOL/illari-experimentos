@@ -434,6 +434,92 @@ def _molecula_desde_smiles(r: int, nombre: str, smiles: str, carpeta: Path, ids:
     return entrada
 
 
+CARPETA_REACCIONES = CARPETA_RA / "reacciones"  # trayectorias .xyz (opcionales) para la hoja «Reacciones»
+
+
+def leer_reacciones(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
+    """
+    Hoja «Reacciones»: Nombre | Reactivo | Producto | Trayectoria (.xyz) | Carga | Descripción. Fila 2 = ejemplo.
+
+    Reactivo y Producto: SMILES con números de mapa en los átomos pesados, por ejemplo
+        [F-:1].[CH3:2][Cl:3]   →   [F:1][CH3:2].[Cl-:3]
+    (los H que cambian de átomo van explícitos y mapeados: [CH2:1]([H:4])[CH:2]=[O:3] → [CH2:1]=[CH:2][O:3][H:4]).
+    Trayectoria: en lugar de los SMILES, un .xyz en ra/reacciones/ (de un IRC, NEB, xTB, ReShiki…): con 2
+    estructuras se interpola; con más, se usa tal cual. Por cada reacción se calculan los orbitales que cambian
+    (IBO, HF/STO-3G) y se publica ra/reacciones/<id>.glb (animado).
+    """
+    hoja = next((wb[n] for n in wb.sheetnames if _clave(n) == "reacciones"), None)
+    if hoja is None:
+        return []
+    try:
+        import reaccion_ibo as ri
+    except ImportError as e:
+        avisos.append(f"Reacciones: falta una librería ({e}); se publican sin reacciones.")
+        return []
+    enc = {_clave(_texto(hoja.cell(1, c).value)): c for c in range(1, hoja.max_column + 1) if hoja.cell(1, c).value}
+    col = lambda *n: next((enc[x] for x in n if x in enc), None)  # noqa: E731
+    c_nom, c_rea, c_pro = col("nombre", "reaccion"), col("reactivo", "reactivos"), col("producto", "productos")
+    c_xyz, c_car, c_desc = col("trayectoria-xyz", "trayectoria", "xyz"), col("carga"), col("descripcion")
+    if not c_nom:
+        avisos.append("Reacciones: falta la columna «Nombre».")
+        return []
+    carpeta = carpeta_ra / "reacciones"
+    lista, ids = [], set()
+    for fila in range(3, hoja.max_row + 1):  # fila 2 = ejemplo
+        val = lambda c: _texto(hoja.cell(fila, c).value) if c else ""  # noqa: E731
+        nombre = val(c_nom)
+        if not nombre:
+            continue
+        rid = _clave(nombre)[:40] or f"reaccion-{fila}"
+        if rid in ids:
+            avisos.append(f"Reacciones, fila {fila}: '{nombre}' está repetida — se omite.")
+            continue
+        reactivo, producto, xyz = val(c_rea), val(c_pro), val(c_xyz)
+        fuente_xyz = None
+        if xyz:
+            fuente_xyz = CARPETA_REACCIONES / xyz
+            if not fuente_xyz.is_file():
+                avisos.append(f"Reacciones, fila {fila}: no se encontró '{xyz}' en ra/reacciones/ — se omite.")
+                continue
+        elif not (reactivo and producto):
+            avisos.append(f"Reacciones, fila {fila} ('{nombre}'): faltan Reactivo y Producto (o la Trayectoria .xyz) — se omite.")
+            continue
+        try:
+            carga_txt = val(c_car)
+            carga = int(float(carga_txt.replace(",", "."))) if carga_txt else None
+        except ValueError:
+            avisos.append(f"Reacciones, fila {fila}: la carga '{val(c_car)}' no es un número; se usa la de los SMILES (o 0).")
+            carga = None
+        base = fuente_xyz.read_bytes() if fuente_xyz else f"{reactivo}>>{producto}".encode()
+        firma = hashlib.sha1(f"{ri.VERSION}|{carga}|{nombre}|".encode() + base).hexdigest()[:16]
+        cache = CACHE / f"reac-{firma}"
+        info = cache / "datos.json"
+        if not info.is_file():
+            try:
+                simb, cuadros, carga_smiles = ri.trayectoria(reactivo, producto, fuente_xyz)
+                q = carga if carga is not None else (carga_smiles or 0)
+                cache.mkdir(parents=True, exist_ok=True)
+                datos = ri.construir(rid, simb, cuadros, q, nombre, cache, f"{rid}.glb")
+            except ri.ErrorReaccion as e:
+                avisos.append(f"Reacciones, fila {fila} ('{nombre}'): {e} — se omite.")
+                shutil.rmtree(cache, ignore_errors=True)
+                continue
+            except Exception as e:  # noqa: BLE001
+                avisos.append(f"Reacciones, fila {fila} ('{nombre}'): no se pudo calcular ({e}) — se omite.")
+                shutil.rmtree(cache, ignore_errors=True)
+                continue
+            info.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+        datos = json.loads(info.read_text(encoding="utf-8"))
+        carpeta.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cache / f"{rid}.glb", carpeta / f"{rid}.glb")
+        datos.update({"id": rid, "titulo": nombre, "archivo": f"reacciones/{rid}.glb", "descripcion": val(c_desc)})
+        ids.add(rid)
+        lista.append(datos)
+    if lista:
+        print(f"✔ {len(lista)} reacciones con orbitales (IBO)")
+    return lista
+
+
 def _modelo_desde_sdf(r: int, nombre: str, fuente: Path, avisos: list[str]) -> tuple[str, Path] | None:
     """Modelo de bolas y barras (.glb) desde un .sdf con coordenadas 3D (para los orbitales de filas sin SMILES)."""
     try:
@@ -745,6 +831,7 @@ def generar(salida: Path, avisos: list[str]) -> dict | None:
 
     moleculas = leer_moleculas(wb, destino, avisos)
     rutas = leer_rutas(wb, destino, avisos, temas, moleculas)
+    reacciones = leer_reacciones(wb, destino, avisos)
 
     ra = {
         "tipoCodigo": TIPO_CODIGO,
@@ -754,7 +841,10 @@ def generar(salida: Path, avisos: list[str]) -> dict | None:
         "temas": temas,
         "moleculas": moleculas,
         "rutas": rutas,
+        "reacciones": reacciones,
     }
+    # el visor de reacciones (reaccion.html) lee su propia lista
+    (destino / "reacciones.json").write_text(json.dumps(reacciones, ensure_ascii=False), encoding="utf-8")
     (destino / "temas.json").write_text(json.dumps(ra, ensure_ascii=False), encoding="utf-8")
     total_kb = sum(v["kb"] for v in pub.hechos.values() if v)
     faltan_info = sorted({t["titulo"] for t in temas if not t["info"]})
