@@ -114,11 +114,39 @@ function terminar(texto, clase, botones = []) {
 }
 const cerrar = () => { window.close(); setTimeout(() => terminar('Puedes cerrar esta pestaña para volver a la app.', ''), 200); };
 
+// ?todo=1: todo lo que usa el «Modo clase» y la escalera (átomos, moléculas, orbitales, reacciones) — una sola vez con wifi
+const JSM = CDN + 'three@0.170.0/examples/jsm/';
+const PARA_TODO = [
+  ['atomo.html', 60 * KB], ['clase.html', 40 * KB], ['sesiones.json', 20 * KB], ['hoja.html', 30 * KB], ['tarjetas.html', 8 * KB],
+  ['aruco.js', 27 * KB], ['aruco-cv.js', 17 * KB], ['reaccion.html', 5 * KB], ['visor3d.html', 5 * KB], ['reacciones.json', 20 * KB],
+  [JSM + 'loaders/GLTFLoader.js', 108 * KB], [JSM + 'loaders/DRACOLoader.js', 14 * KB], [JSM + 'utils/BufferGeometryUtils.js', 32 * KB],
+  [JSM + 'environments/RoomEnvironment.js', 5 * KB],
+  [DRACO + 'draco_wasm_wrapper.js', 60 * KB], [DRACO + 'draco_decoder.wasm', 285 * KB],
+  [CDN + '@google/model-viewer@4.3.1/dist/model-viewer.min.js', 1.07 * MB],
+];
+async function archivosDetector() {
+  let simd = true;
+  try { const { FilesetResolver } = await import(MEDIAPIPE + '/vision_bundle.mjs'); simd = await FilesetResolver.isSimdSupported(); } catch (e) {}
+  const base = MEDIAPIPE + '/wasm/vision_wasm' + (simd ? '' : '_nosimd') + '_internal';
+  return [[base + '.js', 322 * KB], [base + '.wasm', (simd ? 10.64 : 10.0) * MB]];
+}
+
 async function lista() {
   const datos = await fetch('temas.json', { cache: 'no-cache' }).then((r) => r.json());
   const archivos = [...COMUNES];
   let nombre, tipo;
-  if (q.get('tema')) {
+  if (q.get('todo')) {
+    nombre = 'Todo para clase: átomos, moléculas, orbitales y reacciones'; tipo = 'todo';
+    archivos.push(...PARA_MOLECULA, ...PARA_TODO, ...(await archivosDetector()));
+    for (const m of datos.moleculas || []) {
+      if (m.archivo) archivos.push([m.archivo, 4 * KB, 'molecula']);
+      if (m.modelo3d) archivos.push([m.modelo3d, (m.kb3d || 150) * KB, 'molecula']);
+      if (m.orbitales) m.orbitales.modelos.forEach((o) => archivos.push([o.archivo, (o.kb || 100) * KB, 'orbital']));
+    }
+    let reacs = [];
+    try { reacs = await fetch('reacciones.json', { cache: 'no-cache' }).then((r) => r.json()); } catch (e) { /* aún no hay reacciones publicadas */ }
+    reacs.forEach((x) => archivos.push([x.archivo, (x.kb || 900) * KB, 'reaccion']));
+  } else if (q.get('tema')) {
     const t = datos.temas.find((x) => x.id === q.get('tema'));
     if (!t) throw new Error('No se encontró el tema.');
     nombre = t.titulo; tipo = 'tema';
@@ -145,14 +173,14 @@ async function lista() {
       archivos.push([JSM + 'loaders/GLTFLoader.js', 108 * KB], [JSM + 'loaders/DRACOLoader.js', 14 * KB], [JSM + 'utils/BufferGeometryUtils.js', 32 * KB]);
     }
     // detector de manos: la versión que corresponde a este celular
-    let simd = true;
-    try { const { FilesetResolver } = await import(MEDIAPIPE + '/vision_bundle.mjs'); simd = await FilesetResolver.isSimdSupported(); } catch (e) {}
-    const base = MEDIAPIPE + '/wasm/vision_wasm' + (simd ? '' : '_nosimd') + '_internal';
-    archivos.push([base + '.js', 322 * KB], [base + '.wasm', (simd ? 10.64 : 10.0) * MB]);
+    archivos.push(...(await archivosDetector()));
   } else {
     throw new Error('No se indicó qué descargar.');
   }
-  return { nombre, tipo, archivos: archivos.map(([u, peso, clase]) => ({ url: abs(u), clave: clave(abs(u)), peso, clase })) };
+  // sin repetidos (un mismo archivo puede venir de dos listas)
+  const vistos = new Set();
+  const unicos = archivos.map(([u, peso, clase]) => ({ url: abs(u), clave: clave(abs(u)), peso, clase })).filter((a) => !vistos.has(a.clave) && vistos.add(a.clave));
+  return { nombre, tipo, archivos: unicos };
 }
 
 async function faltantes(archivos) {
@@ -210,13 +238,18 @@ try {
     $('peso').textContent = '≈ ' + mb(total);
     const grupo = (f) => pendientes.filter(f).reduce((s, a) => s + a.peso, 0);
     const modelos = grupo((a) => a.clase === 'modelo' || a.clase === 'molecula');
+    const orbitales = grupo((a) => a.clase === 'orbital');
+    const reacciones = grupo((a) => a.clase === 'reaccion');
     const detector = grupo((a) => /mediapipe|hand_landmarker/.test(a.url));
-    const resto = total - modelos - detector;
+    const resto = total - modelos - orbitales - reacciones - detector;
     $('detalle').innerHTML = [
-      modelos ? `<li>${tipo === 'tema' ? 'Modelos 3D del tema' : 'Archivo de la molécula'}: ${mb(modelos)}</li>` : '',
+      modelos ? `<li>${tipo === 'tema' ? 'Modelos 3D del tema' : tipo === 'todo' ? 'Moléculas del catálogo' : 'Archivo de la molécula'}: ${mb(modelos)}</li>` : '',
+      orbitales ? `<li>Orbitales de las moléculas: ${mb(orbitales)}</li>` : '',
+      reacciones ? `<li>Reacciones: ${mb(reacciones)}</li>` : '',
       detector ? `<li>Detector de manos (una sola vez): ${mb(detector)}</li>` : '',
-      resto ? `<li>Visores y librerías (una sola vez): ${mb(resto)}</li>` : '',
+      resto ? `<li>${tipo === 'todo' ? 'Átomos, Modo clase, hojas, visores y librerías' : 'Visores y librerías (una sola vez)'}: ${mb(resto)}</li>` : '',
     ].join('');
+    if (tipo === 'todo') $('detalle').insertAdjacentHTML('afterend', '<p class="detalle" id="consejo">Hazlo con wifi (en el colegio, la UGEL o en casa). Después todo funciona sin internet en este celular.</p>');
     ver('confirmar');
     $('btnCancelar').onclick = () => terminar('Descarga cancelada. No se descargó nada.', '', [['Cerrar', 'principal', cerrar]]);
     $('btnDescargar').onclick = () => descargar(pendientes, total, nombre);

@@ -11,7 +11,9 @@
   · Barra «Órbitas ↔ Nubes»: las capas se difuminan en los orbitales reales (hidrogenoides, nubes de puntos
     muestreadas de |ψ|²), escalados para que cada capa coincida con su órbita. Es ilustrativo.
   · Nivel Universidad: configuración electrónica, cajitas (regla de Hund) y forma de cada orbital con su signo.
-  Parámetros: ?z=8 · ?nivel=colegio|universidad · ?camara=0 (vista 3D sin cámara)
+  Parámetros: ?z=8 · ?p=&n=&e= (partículas al iniciar) · ?mezcla=0..1 · ?nivel=colegio|universidad
+              ?camara=0 (vista 3D sin cámara) · ?frontal=1 (presentador) · ?clase=1 (dentro de clase.html)
+  Mensajes (desde clase.html, mismo origen): { illari: 'atomo', z?, p?, n?, e?, mezcla? }
 -->
 <script src="captura.js"></script>
 <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); /* uso sin internet */</script>
@@ -53,6 +55,7 @@
   .bandeja.activa { transform: scale(1.12); box-shadow: 0 0 0 4px #F5B400; }
   #bP { background: var(--p); } #bN { background: var(--n); } #bE { background: var(--e); }
 
+  .modo-clase #captura, .modo-clase #rec, .modo-clase #btnAyuda { display: none !important; }
   #captura { position: fixed; z-index: 5; right: 10px; top: 42%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
   #captura button { width: 52px; height: 52px; border-radius: 26px; border: 0; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
   #captura button:active { transform: scale(.92); }
@@ -215,6 +218,8 @@ import * as THREE from 'three';
 const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
 const params = new URLSearchParams(location.search);
 const SIN_CAMARA = params.get('camara') === '0';
+const CLASE = params.get('clase') === '1';
+if (CLASE) document.documentElement.classList.add('modo-clase');
 const MODELO_MANOS = params.get('modelo') ||
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 const Z_MAX = 36, E_EXTRA = 3;       // hasta el kriptón; aniones hasta 3−
@@ -433,11 +438,13 @@ let nubes = [];       // { n, l, m, puntos: THREE.Points, occ }
 
 // ============================================================ Estado del átomo
 let Z = Math.min(Z_MAX, Math.max(1, parseInt(params.get('z')) || 8));
-let P = Z, N = ELEM[Z][3] - Z, E = Z;
+const entero = (k, def, min, max) => { const v = parseInt(params.get(k)); return Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : def; };
+let P = entero('p', Z, 1, Z_MAX); Z = P;
+let N = entero('n', ELEM[P][3] - P, 0, 60), E = entero('e', P, 0, P + E_EXTRA);
 let cfg = [], orbitalSel = null; // orbitalSel = 'n,l,m'
 let nivel = params.get('nivel') || (() => { try { return localStorage.getItem('illari:nivel'); } catch { return null; } })() || 'colegio';
 if (!['colegio', 'universidad'].includes(nivel)) nivel = 'colegio';
-let mezcla = 0;
+let mezcla = Math.min(1, Math.max(0, parseFloat(params.get('mezcla')) || 0));
 
 function reconstruirNucleo() {
   while (mallasNucleo.length < nucleones.length) { const m = new THREE.Mesh(geoNucleon, matP); m.scale.setScalar(R_NUCLEON); nucleo.add(m); mallasNucleo.push(m); }
@@ -670,8 +677,8 @@ function desplazar(dxPx, dyPx) {
   c.x += dx; c.y += dy;
   ultimaInteraccion = performance.now();
 }
-function reiniciar() {
-  irA(P);
+function reiniciar(conservar = false) {
+  if (!conservar) irA(P);
   atomo.quaternion.identity();
   zoom = 1; ajustarEscala(); calcularZona();
   const c = centroLibre();
@@ -758,7 +765,7 @@ for (const el of Object.values(BANDEJAS)) {
 
 // ============================================================ Cámara
 const video = $('video');
-let modoCamara = 'environment', flujo = null;
+let modoCamara = params.get('frontal') === '1' ? 'user' : 'environment', flujo = null;
 async function encenderCamara() {
   if (flujo) flujo.getTracks().forEach((t) => t.stop());
   try {
@@ -1027,12 +1034,30 @@ function bucle(t) {
   requestAnimationFrame(bucle);
 }
 
+// Órdenes del «Modo clase» (clase.html): poner el átomo en un estado (p. ej. al revelar: «quitar un electrón»)
+addEventListener('message', (ev) => {
+  const d = ev.data;
+  if (ev.origin !== location.origin || !d || d.illari !== 'atomo') return;
+  if (d.z) { irA(Math.min(Z_MAX, Math.max(1, d.z))); }
+  const pAntes = P;
+  if (d.p != null) P = Math.min(Z_MAX, Math.max(1, d.p));
+  if (d.n != null) N = Math.min(60, Math.max(0, d.n));
+  if (d.e != null) E = Math.min(P + E_EXTRA, Math.max(0, d.e));
+  if (d.mezcla != null) { mezcla = Math.min(1, Math.max(0, d.mezcla)); $('mezcla').value = mezcla; }
+  orbitalSel = null;
+  if (d.p != null || d.n != null || d.z) nucleoNuevo(P, N);
+  actualizarTodo(true);
+  if (d.aviso) avisar(d.aviso, 2600);
+  else if (P !== pAntes) avisar(`Ahora es ${ELEM[P][1]}`);
+});
+
 // ============================================================ Inicio
 medir();
 nucleoNuevo(P, N);
 actualizarTodo(true);
+$('mezcla').value = mezcla;
 calcularZona();
-reiniciar();
+reiniciar(true);
 addEventListener('resize', () => { medir(); calcularZona(); });
 requestAnimationFrame(bucle);
 let iniciado = false;
@@ -1046,9 +1071,10 @@ b.onclick = async () => {
   $('intro').classList.add('oculto');
   if (iniciado) return;
   iniciado = true;
-  if (SIN_CAMARA) { estado('Vista 3D: usa el dedo sobre la pantalla'); return; }
+  if (SIN_CAMARA) { if (!CLASE) estado('Vista 3D: usa el dedo sobre la pantalla'); return; }
   if (await encenderCamara()) await cargarDetector();
 };
+if (CLASE) b.click();
 </script>
 </body>
 </html>

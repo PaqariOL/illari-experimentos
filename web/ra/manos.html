@@ -73,6 +73,7 @@
   .extremos { display: flex; justify-content: space-between; font-size: 11px; color: #333; }
   #reacPie { font-size: 10.5px; color: #555; }
   body.reac #etiquetas { display: none; }
+  .modo-clase #captura, .modo-clase #rec, .modo-clase #btnAyuda { display: none !important; }
   #captura { position: fixed; z-index: 5; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
   #captura button { width: 52px; height: 52px; border-radius: 26px; border: 0; display: flex; align-items: center; justify-content: center;
     box-shadow: 0 2px 6px rgba(0,0,0,.35); }
@@ -180,6 +181,11 @@ const params = new URLSearchParams(location.search);
 const SIN_CAMARA = params.get('camara') === '0';
 // ?reac=<id> → una reacción de reacciones.json (orbitales IBO animados) en lugar de una molécula
 const REAC = params.get('reac');
+// ?clase=1: dentro del «Modo clase» (clase.html): sin tarjeta de inicio ni botones de foto/video
+const CLASE = params.get('clase') === '1';
+// ?rigido=1: sin física (para cristales y redes: se giran y se mueven, pero no se deforman)
+const RIGIDO = params.get('rigido') === '1';
+if (CLASE) document.documentElement.classList.add('modo-clase');
 const VELOCIDAD_REACCION = 1 / 3; // la animación del .glb se ve a un tercio de su velocidad
 const MODELO_MANOS = params.get('modelo') ||
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
@@ -285,14 +291,15 @@ const aMundo = (x, y) => ({ x: (x - W / 2) / pxPorA, y: -(y - H / 2) / pxPorA })
 const aPantalla = (p) => ({ x: W / 2 + p.x * pxPorA, y: H / 2 - p.y * pxPorA });
 
 let zona = { xMin: -1, xMax: 1, yMin: -1, yMax: 1 };
-function calcularZona() {
-  const panel = $('panel');
-  const orb = $('orbitales');
-  const rp = $('reacPanel');
-  const abajo = rp.classList.contains('ver') ? rp.getBoundingClientRect().top : orb.classList.contains('ver') ? orb.getBoundingClientRect().top : panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
-  zona = { xMin: -mitadW, xMax: mitadW, yMin: aMundo(0, abajo).y, yMax: aMundo(0, $('barra').getBoundingClientRect().bottom).y };
+// borde inferior libre: el panel que esté a la vista (reacción, orbitales o datos); si no hay, el borde de la pantalla
+function abajoLibre() {
+  const panel = $('panel'), orb = $('orbitales'), rp = $('reacPanel');
+  return rp.classList.contains('ver') ? rp.getBoundingClientRect().top : orb.classList.contains('ver') ? orb.getBoundingClientRect().top : panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
 }
-const centroLibre = () => aMundo(W / 2, ($('barra').getBoundingClientRect().bottom + 30 + $('panel').getBoundingClientRect().top) / 2);
+function calcularZona() {
+  zona = { xMin: -mitadW, xMax: mitadW, yMin: aMundo(0, abajoLibre()).y, yMax: aMundo(0, $('barra').getBoundingClientRect().bottom).y };
+}
+const centroLibre = () => aMundo(W / 2, ($('barra').getBoundingClientRect().bottom + 30 + abajoLibre()) / 2);
 
 // ============================================================ Molécula
 let atomos = [], enlaces = [], angulos = [], original = null;
@@ -754,6 +761,10 @@ async function prepararReaccion(r) {
   $('reacPie').textContent = 'Orbitales localizados (IBO) · ' + r.metodo + ' · solo ilustrativo';
   $('reacPanel').classList.add('ver');
   calcularZona();
+  // que toda la reacción (todos sus cuadros) quepa entre la barra y el panel
+  const libre = abajoLibre() - $('barra').getBoundingClientRect().bottom - 30;
+  anchoVista = Math.max(4.5, 2 * (r.radio || 2) + 1.2) * Math.min(W, H) / Math.max(120, Math.min(W, libre));
+  reiniciar();
   // referencia: átomos del primer cuadro centrados (los del .glb, sin centrar, quedan desplazados en −m)
   const o = original.atomos, n = o.length;
   const m = o.reduce((s, a) => ({ x: s.x + a.x / n, y: s.y + a.y / n, z: s.z + a.z / n }), { x: 0, y: 0, z: 0 });
@@ -782,6 +793,8 @@ async function prepararReaccion(r) {
       accion = mezclador.clipAction(clip);
       accion.play();
       reacIda = clip.duration / 2 + 0.06; // ida y vuelta: la barra muestra solo la ida
+      // ?pausa=1 (Modo clase): espera en los reactivos hasta que el docente revele
+      if (params.get('pausa') === '1') { pausarReaccion(true); accion.time = 0; mezclador.update(0); }
     }
     estado('');
   } catch (e) {
@@ -812,6 +825,13 @@ function avanzarReaccion(dt) {
     $('reacBarra').value = t <= reacIda ? t / reacIda : Math.max(0, (T - t) / reacIda);
   }
 }
+
+// Órdenes del «Modo clase» (clase.html, misma página de origen): reproducir o pausar la reacción
+addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || !ev.data || ev.data.illari !== 'reaccion' || !accion) return;
+  if (ev.data.accion === 'reproducir') { accion.time = 0; mezclador.update(0); pausarReaccion(false); }
+  else if (ev.data.accion === 'pausa') pausarReaccion(true);
+});
 
 // ============================================================ Panel: enlaces, ángulo y curva de energía
 let foco = null, focoHasta = 0; // átomo agarrado (o el último, por unos segundos)
@@ -966,7 +986,7 @@ for (const t of ['pointerup', 'pointercancel']) lienzo.addEventListener(t, (ev) 
 
 // ============================================================ Cámara
 const video = $('video');
-let modoCamara = 'environment', flujo = null;
+let modoCamara = params.get('frontal') === '1' ? 'user' : 'environment', flujo = null; // ?frontal=1: modo presentador
 async function encenderCamara() {
   if (flujo) flujo.getTracks().forEach((t) => t.stop());
   try {
@@ -988,7 +1008,7 @@ $('btnCamara').onclick = async () => {
   await encenderCamara();
 };
 $('btnReiniciar').onclick = () => reiniciar();
-function mostrarPanel(ver) {
+function mostrarPanel(ver, recordar = true) {
   $('panel').classList.toggle('oculto', !ver);
   const b = $('btnPanel');
   b.classList.toggle('apagado', !ver);
@@ -997,7 +1017,7 @@ function mostrarPanel(ver) {
   b.setAttribute('aria-label', b.title);
   calcularZona();
   if (ver) actualizarPanel();
-  try { localStorage.setItem('illari:manos:panel', ver ? '1' : '0'); } catch { /* sin almacenamiento */ }
+  if (recordar) try { localStorage.setItem('illari:manos:panel', ver ? '1' : '0'); } catch { /* sin almacenamiento */ }
 }
 $('btnPanel').onclick = () => mostrarPanel($('panel').classList.contains('oculto'));
 $('btnAyuda').onclick = () => { $('btnEmpezar').textContent = 'Continuar'; $('intro').classList.remove('oculto'); };
@@ -1279,7 +1299,7 @@ function bucle(t) {
   // giro automático lento cuando nadie está interactuando
   if (!sinGiro && agarres.size === 0 && t - ultimaInteraccion > 2500) girar(0, 0.35 * dt);
   aplicarAgarres();
-  if (!reac) for (let i = 0; i < 4; i++) paso(dt / 4);
+  if (!reac && !RIGIDO) for (let i = 0; i < 4; i++) paso(dt / 4);
   avanzarReaccion(dt);
   aplicarAgarres();
   dibujarMolecula();
@@ -1364,7 +1384,8 @@ cargarMolecula().then((datos) => {
   addEventListener('resize', () => { medir(); calcularZona(); });
   let verPanel = true;
   try { verPanel = localStorage.getItem('illari:manos:panel') !== '0'; } catch { /* sin almacenamiento */ }
-  if (!verPanel && !reac && !$('orbitales').classList.contains('ver')) mostrarPanel(false);
+  if ((!verPanel || CLASE) && !reac && !$('orbitales').classList.contains('ver')) mostrarPanel(false, !CLASE);
+  if (CLASE) reiniciar(); // con el panel oculto, la molécula se centra en el espacio libre
   requestAnimationFrame(bucle);
   const b = $('btnEmpezar');
   b.disabled = false; b.textContent = 'Empezar';
@@ -1377,9 +1398,10 @@ cargarMolecula().then((datos) => {
     $('intro').classList.add('oculto');
     if (iniciado) return;
     iniciado = true;
-    if (SIN_CAMARA) { estado('Vista 3D: usa el dedo sobre la pantalla'); return; }
+    if (SIN_CAMARA) { if (!CLASE) estado('Vista 3D: usa el dedo sobre la pantalla'); return; }
     if (await encenderCamara()) await cargarDetector();
   };
+  if (CLASE) b.click();
 }).catch((e) => fallo('No se pudo abrir la molécula', e.message));
 </script>
 </body>

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Tarjetas de respuesta · Illari OpenLab</title>
+<!--
+  Tarjetas de respuesta para el «Modo clase» (clase.html): cada estudiante tiene una tarjeta con un número fijo.
+  Para responder, la levanta con la letra elegida (A, B, C o D) hacia arriba; el celular del docente las lee todas.
+  Código: ArUco (diccionario ARUCO_MIP_36h12, js-aruco2). Tarjeta n.º k = código k. ?desde=1&hasta=40
+-->
+<script src="aruco-cv.js"></script>
+<script src="aruco.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+<style>
+  :root { --fondo: #B8E3E9; --azul: #1B2F6E; --boton: #95B3B8; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fondo); font-family: system-ui, -apple-system, Roboto, sans-serif; color: #111; }
+  .pantalla { max-width: 720px; margin: 0 auto; padding: 18px 16px 8px; }
+  h1 { color: var(--azul); font-size: 22px; margin: 0 0 6px; }
+  .pantalla p, .pantalla li { font-size: 15px; line-height: 1.45; }
+  .fila { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .fila label { font-weight: 700; }
+  .fila input { width: 70px; height: 40px; font-size: 16px; border: 2px solid #111; border-radius: 8px; padding: 0 8px; }
+  button { height: 46px; border: 0; border-radius: 10px; padding: 0 18px; font-size: 16px; font-weight: 800; background: var(--azul); color: #fff; }
+  .ejemplo { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0 4px; }
+  .ejemplo div { background: #fff; border: 2px solid #111; border-radius: 10px; padding: 6px 10px; font-size: 13px; text-align: center; }
+  #hojas { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 10px 0 40px; }
+  .hoja { width: 210mm; height: 297mm; background: #fff; display: flex; flex-direction: column; box-shadow: 0 2px 10px rgba(0,0,0,.2); }
+  .tarjeta { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; border-bottom: 1px dashed #999; }
+  .tarjeta:last-child { border-bottom: 0; }
+  .codigo { width: 100mm; height: 100mm; }
+  .codigo svg { width: 100%; height: 100%; display: block; shape-rendering: crispEdges; }
+  .letra { position: absolute; font-size: 7mm; font-weight: 900; color: #555; display: flex; align-items: center; gap: 2mm; }
+  .letra small { font-size: 3.4mm; font-weight: 700; color: #888; }
+  .a { top: 9mm; left: 50%; transform: translateX(-50%); }
+  .c { bottom: 9mm; left: 50%; transform: translateX(-50%) rotate(180deg); }
+  .b { left: 20mm; top: 50%; transform: translate(-50%, -50%) rotate(-90deg); }
+  .d { right: 20mm; top: 50%; transform: translate(50%, -50%) rotate(90deg); }
+  .numero { position: absolute; left: 8mm; top: 6mm; font-size: 4mm; color: #999; font-weight: 700; }
+  .marca { position: absolute; right: 8mm; bottom: 6mm; font-size: 3mm; color: #aaa; }
+  @page { size: A4 portrait; margin: 0; }
+  @media print {
+    body { background: #fff; }
+    .pantalla { display: none; }
+    #hojas { padding: 0; gap: 0; }
+    .hoja { box-shadow: none; page-break-after: always; break-after: page; }
+  }
+</style>
+</head>
+<body>
+<div class="pantalla">
+  <h1>Tarjetas de respuesta</h1>
+  <p>Imprime una tarjeta por estudiante (dos por hoja A4). Cada número es fijo: anota en tu lista qué número tiene cada estudiante y entrégale siempre la misma.</p>
+  <ul>
+    <li>Para responder, el estudiante levanta su tarjeta con la letra elegida <b>hacia arriba</b>.</li>
+    <li>Las letras son pequeñas a propósito: desde lejos no se ve qué respondió cada uno.</li>
+    <li>En <b>Modo clase</b>, toca «📷 Respuestas» y recorre el salón con la cámara: el celular cuenta todas las tarjetas a la vez.</li>
+    <li>Imprime en papel grueso o pégalas en cartulina. Que no se doblen ni se manchen los cuadros negros.</li>
+  </ul>
+  <div class="ejemplo"><div>⬆ A arriba<br>= responde A</div><div>⬆ B arriba<br>= responde B</div><div>⬆ C arriba<br>= responde C</div><div>⬆ D arriba<br>= responde D</div></div>
+  <div class="fila">
+    <label for="desde">Desde la n.º</label><input id="desde" type="number" min="1" max="200" value="1" />
+    <label for="hasta">hasta la n.º</label><input id="hasta" type="number" min="1" max="200" value="40" />
+    <button id="imprimir">Imprimir / Guardar PDF</button>
+  </div>
+</div>
+<div id="hojas"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const dic = new AR.Dictionary('ARUCO_MIP_36h12');
+  const $ = (id) => document.getElementById(id);
+  $('desde').value = Math.max(1, parseInt(q.get('desde')) || 1);
+  $('hasta').value = Math.min(200, parseInt(q.get('hasta')) || 40);
+  function tarjeta(n) {
+    const t = document.createElement('div');
+    t.className = 'tarjeta';
+    t.innerHTML = `<div class="codigo">${dic.generateSVG(n)}</div>
+      <div class="letra a">A <small>${n}</small></div><div class="letra b">B <small>${n}</small></div>
+      <div class="letra c">C <small>${n}</small></div><div class="letra d">D <small>${n}</small></div>
+      <div class="numero">n.º ${n}</div><div class="marca">Illari OpenLab · Modo clase</div>`;
+    return t;
+  }
+  function dibujar() {
+    let a = Math.max(1, Math.min(200, parseInt($('desde').value) || 1));
+    let b = Math.max(a, Math.min(200, parseInt($('hasta').value) || a));
+    const hojas = $('hojas');
+    hojas.textContent = '';
+    for (let n = a; n <= b; n += 2) {
+      const h = document.createElement('div');
+      h.className = 'hoja';
+      h.appendChild(tarjeta(n));
+      if (n + 1 <= b) h.appendChild(tarjeta(n + 1)); else h.appendChild(document.createElement('div')).className = 'tarjeta';
+      hojas.appendChild(h);
+    }
+  }
+  $('desde').onchange = $('hasta').onchange = dibujar;
+  $('imprimir').onclick = () => window.print();
+  dibujar();
+</script>
+</body>
+</html>
