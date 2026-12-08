@@ -36,6 +36,18 @@
   #pie a { color: var(--azul); font-weight: 700; }
   #estado { position: fixed; z-index: 6; left: 50%; top: 45%; transform: translate(-50%, -50%); background: rgba(0,0,0,.6); color: #fff; padding: 10px 16px; border-radius: 14px; font-weight: 700; text-align: center; max-width: 86%; }
   #estado:empty { display: none; }
+  /* modo búsqueda: pdb.html?q=insulin */
+  #busqueda { display: none; position: fixed; z-index: 7; inset: 0; overflow: auto; background: var(--fondo); padding: calc(env(safe-area-inset-top) + 12px) 14px 20px; }
+  body.buscar #busqueda { display: block; }
+  #busqueda h1 { font-size: 19px; color: var(--azul); margin: 4px 0 10px; }
+  #busqueda form { display: flex; gap: 8px; margin-bottom: 10px; }
+  #busqueda input { flex: 1; min-width: 0; height: 46px; border: 2px solid #111; padding: 0 10px; font-size: 16px; background: #fff; }
+  #busqueda form button { width: 52px; border: 0; background: var(--azul); color: #fff; font-size: 20px; }
+  .res { display: flex; gap: 10px; align-items: center; background: #fff; border: 2px solid #111; padding: 9px; margin-bottom: 8px; color: #111; text-decoration: none; }
+  .res b { background: var(--azul); color: #fff; padding: 6px 8px; font-size: 14px; flex: none; }
+  .res span { font-size: 13.5px; line-height: 1.3; }
+  .res small { display: block; color: #555; margin-top: 2px; }
+  #bmsg { font-size: 13.5px; margin: 6px 0 10px; }
 </style>
 </head>
 <body>
@@ -53,12 +65,20 @@
   <div id="pie"><span>Datos: RCSB PDB · visor 3Dmol.js</span><a id="rcsb" target="_blank" rel="noopener">Ver en rcsb.org ↗</a></div>
 </div>
 <div id="estado">Cargando…</div>
+<div id="busqueda">
+  <h1>Buscar en el Protein Data Bank</h1>
+  <form id="bform"><input id="bq" type="search" placeholder="insulin, hemoglobin, 1BNA…" autocomplete="off"><button aria-label="Buscar">🔍</button></form>
+  <div id="bmsg"></div>
+  <div id="blista"></div>
+  <div style="font-size:11px;color:#555">Datos: RCSB PDB (rcsb.org). El buscador está en inglés.</div>
+</div>
 <script>
 (async () => {
   const q = new URLSearchParams(location.search);
   const $ = (id) => document.getElementById(id);
   const id = (q.get('id') || '').toUpperCase();
   const estado = (t) => ($('estado').textContent = t);
+  if (!q.get('id') && q.has('q')) return buscar(q.get('q'));
   if (!/^[0-9][A-Z0-9]{3}$/.test(id)) return estado('Código PDB no válido (4 caracteres, por ejemplo 4HHB).');
   $('rcsb').href = `https://www.rcsb.org/structure/${id}`;
   const visor = $3Dmol.createViewer($('visor'), { backgroundColor: 'white', backgroundAlpha: 0, antialias: true });
@@ -129,6 +149,46 @@
   $('btnGirar').onclick = () => { frontal = !frontal; camara(true); };
   document.addEventListener('visibilitychange', () => { if (document.hidden && flujo) camara(false); });
 })();
+
+// ---- modo búsqueda (lo usa la app si su propia búsqueda falla): pdb.html?q=texto
+async function buscar(texto) {
+  const $ = (id) => document.getElementById(id);
+  document.body.classList.add('buscar');
+  $('estado').textContent = '';
+  document.title = 'Buscar en el PDB · Illari OpenLab';
+  $('bq').value = texto;
+  $('bform').onsubmit = (ev) => { ev.preventDefault(); const t = $('bq').value.trim(); if (t) location.search = '?q=' + encodeURIComponent(t); };
+  texto = (texto || '').trim();
+  if (!texto) return;
+  if (/^[0-9][A-Za-z0-9]{3}$/.test(texto)) { location.replace('?id=' + texto.toUpperCase()); return; }
+  $('bmsg').textContent = 'Buscando…';
+  const cuerpo = { query: { type: 'terminal', service: 'full_text', parameters: { value: texto } }, return_type: 'entry',
+    request_options: { paginate: { start: 0, rows: 15 }, results_content_type: ['experimental'], sort: [{ sort_by: 'score', direction: 'desc' }] } };
+  let ids = [];
+  try {
+    const r = await fetch('https://search.rcsb.org/rcsbsearch/v2/query?json=' + encodeURIComponent(JSON.stringify(cuerpo)));
+    if (r.status !== 204) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      ids = ((await r.json()).result_set || []).map((x) => String(x.identifier));
+    }
+  } catch (e) {
+    $('bmsg').textContent = 'No se pudo consultar el PDB (' + (e.message || e) + '). Revisa tu conexión.';
+    return;
+  }
+  if (!ids.length) { $('bmsg').textContent = `No se encontró «${texto}». Prueba en inglés o con el código de 4 caracteres.`; return; }
+  let porId = {};
+  try {
+    const consulta = `{ entries(entry_ids: [${ids.map((i) => JSON.stringify(i)).join(',')}]) { rcsb_id struct { title } rcsb_entry_info { deposited_atom_count experimental_method } } }`;
+    const d = await (await fetch('https://data.rcsb.org/graphql?query=' + encodeURIComponent(consulta))).json();
+    (d?.data?.entries || []).forEach((e) => (porId[e.rcsb_id] = e));
+  } catch { /* solo códigos */ }
+  $('bmsg').textContent = `${ids.length} resultados para «${texto}»:`;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  $('blista').innerHTML = ids.map((id) => {
+    const e = porId[id] || {}, t = e.struct?.title || '', n = e.rcsb_entry_info?.deposited_atom_count;
+    return `<a class="res" href="?id=${id}"><b>${id}</b><span>${esc(t ? t.charAt(0) + t.slice(1).toLowerCase() : 'Estructura ' + id)}<small>${n ? n.toLocaleString('es-PE') + ' átomos' : ''}${n > 60000 ? ' · muy grande: puede ir lento' : ''}</small></span></a>`;
+  }).join('');
+}
 </script>
 </body>
 </html>
