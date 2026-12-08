@@ -75,12 +75,23 @@ def _bajar(url: str, intentos: int = 3) -> bytes:
     raise ErrorBio(f"no se pudo descargar del RCSB ({error})")
 
 
+PDBE_CIF = "https://www.ebi.ac.uk/pdbe/entry-files/download/{}.cif"
+
+
 def descargar(codigo: str, carpeta_cache: Path) -> Path:
     codigo = codigo.upper()
     destino = carpeta_cache / f"pdb-{codigo}.cif.gz"
     if not destino.is_file():
         carpeta_cache.mkdir(parents=True, exist_ok=True)
-        destino.write_bytes(_bajar(RCSB_CIF.format(codigo)))
+        try:
+            datos = _bajar(RCSB_CIF.format(codigo))
+        except Exception as e_rcsb:  # noqa: BLE001
+            # respaldo: la misma estructura desde PDBe (EBI), el espejo europeo del PDB
+            try:
+                datos = gzip.compress(_bajar(PDBE_CIF.format(codigo.lower())))
+            except Exception:  # noqa: BLE001
+                raise e_rcsb
+        destino.write_bytes(datos)
     return destino
 
 
