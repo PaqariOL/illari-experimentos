@@ -462,6 +462,72 @@ def _comprimir(ruta: Path) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _orientar(pos: np.ndarray):
+    """Orientación de los .glb: el eje más largo vertical (como los celulares en vertical), centrado."""
+    centro = pos.mean(0)
+    _, vecs = np.linalg.eigh(np.cov((pos - centro).T))
+    rotar = np.array([vecs[:, 1], vecs[:, 2], vecs[:, 0]])  # x = intermedio, y = mayor, z = menor
+    if np.linalg.det(rotar) < 0:
+        rotar[2] *= -1
+    return centro, rotar
+
+
+MAX_ETIQUETAS = 9
+
+
+def leer_etiquetas(texto: str) -> list[tuple[str, str]]:
+    """«HEM = Grupo hemo; A:87 = Histidina» → [("HEM", "Grupo hemo"), ("A:87", "Histidina")] (también una por línea)."""
+    pares = []
+    for trozo in re.split(r"[;\n]+", texto or ""):
+        if "=" not in trozo:
+            continue
+        sel, txt = trozo.split("=", 1)
+        sel, txt = sel.strip(), txt.strip()
+        if sel and txt:
+            pares.append((sel, txt[:160]))
+    return pares[:MAX_ETIQUETAS]
+
+
+def ubicar_etiquetas(fuente: Path, texto: str) -> tuple[list[dict], list[str]]:
+    """
+    Etiquetas numeradas de la hoja «Biomoléculas» (columna «Etiquetas»): «selector = texto; …».
+    Selectores: un ligando o ion por su nombre en el PDB (HEM, ZN, NAG…), un residuo por su número (87) o con su
+    cadena (A:87, A:HEM), o una cadena entera («cadena B»). Devuelve [{n, texto, x, y, z}] en el sistema de los .glb.
+    """
+    pares = leer_etiquetas(texto)
+    if not pares:
+        return [], []
+    atomos, _ = leer(fuente)
+    pos = atomos.coord.astype(float)
+    centro, rotar = _orientar(pos)
+    res, avisos = [], []
+    for sel, txt in pares:
+        s = sel.strip()
+        mascara = None
+        m = re.fullmatch(r"(?i)cadena\s+(\w+)", s)
+        if m:
+            mascara = atomos.chain_id == m.group(1)
+        else:
+            cadena, _, cosa = s.rpartition(":")
+            cadena = cadena.strip()
+            cosa = cosa.strip()
+            base = (atomos.chain_id == cadena) if cadena else np.ones(len(pos), bool)
+            if re.fullmatch(r"-?\d+", cosa):
+                cand = base & (atomos.res_id == int(cosa))
+            else:
+                cand = base & (np.char.upper(atomos.res_name.astype(str)) == cosa.upper())
+            if cand.any():
+                # el primero que aparece (una sola copia del ligando o del residuo)
+                i0 = int(np.argmax(cand))
+                mascara = cand & (atomos.chain_id == atomos.chain_id[i0]) & (atomos.res_id == atomos.res_id[i0])
+        if mascara is None or not mascara.any():
+            avisos.append(f"no encontré «{s}» en la estructura")
+            continue
+        p = (pos[mascara].mean(0) - centro) @ rotar.T
+        res.append({"n": len(res) + 1, "texto": txt, "x": round(float(p[0]), 2), "y": round(float(p[1]), 2), "z": round(float(p[2]), 2)})
+    return res, avisos
+
+
 def construir(fuente: Path, carpeta: Path, rid: str, reps: tuple[str, ...] = ("cintas", "palitos", "superficie")) -> dict:
     """Fabrica <rid>-<rep>.glb en «carpeta» y devuelve los datos para biomoleculas.json."""
     import biotite.structure as struc
@@ -470,12 +536,7 @@ def construir(fuente: Path, carpeta: Path, rid: str, reps: tuple[str, ...] = ("c
     colores, leyenda = _cadenas_y_colores(atomos)
     lig, nombres_lig = _ligandos(atomos)
     pos = atomos.coord.astype(float)
-    # orientación: el eje más largo vertical (como los celulares en vertical), centrado
-    centro = pos.mean(0)
-    _, vecs = np.linalg.eigh(np.cov((pos - centro).T))
-    rotar = np.array([vecs[:, 1], vecs[:, 2], vecs[:, 0]])  # x = intermedio, y = mayor, z = menor
-    if np.linalg.det(rotar) < 0:
-        rotar[2] *= -1
+    centro, rotar = _orientar(pos)
     carpeta.mkdir(parents=True, exist_ok=True)
     salida: dict = {"reps": {}}
     n_poli = int((struc.filter_amino_acids(atomos) | struc.filter_nucleotides(atomos)).sum())

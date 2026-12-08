@@ -29,7 +29,7 @@ import numpy as np
 
 from biomoleculas import Malla, cilindros, esferas, _comprimir
 
-VERSION = "m2"
+VERSION = "m3"
 # la COD principal y su espejo oficial (Universidad de Granada): si una no responde se usa la otra
 ESPEJOS = ["https://www.crystallography.net/cod/", "https://qiserver.ugr.es/cod/"]
 COD_CIF = ESPEJOS[0] + "{}.cif"
@@ -199,6 +199,7 @@ def leer(ruta: Path):
         "grupo": st.spacegroup_hm or "",
         "celda": [round(st.cell.a, 3), round(st.cell.b, 3), round(st.cell.c, 3), round(st.cell.alpha, 2), round(st.cell.beta, 2), round(st.cell.gamma, 2)],
         "nombre_cif": st.name,
+        "sistema": _sistema(st),
     }
     try:  # fórmula y nombre del CIF (para comprobar que el código es el material pedido)
         bloque = gemmi.cif.read(str(ruta)).sole_block()
@@ -208,6 +209,20 @@ def leer(ruta: Path):
     except Exception:  # noqa: BLE001
         datos["formula_cod"], datos["mineral"] = "", ""
     return datos
+
+
+SISTEMAS = {"cubic": "Cúbico", "tetragonal": "Tetragonal", "orthorhombic": "Ortorrómbico", "hexagonal": "Hexagonal",
+            "trigonal": "Trigonal", "monoclinic": "Monoclínico", "triclinic": "Triclínico"}
+
+
+def _sistema(st) -> str:
+    """Sistema cristalino en español (por el grupo espacial)."""
+    import gemmi
+    try:
+        g = st.spacegroup or gemmi.find_spacegroup_by_name(st.spacegroup_hm) or (gemmi.find_spacegroup_by_number(st.spacegroup_number) if st.spacegroup_number else None)
+        return SISTEMAS.get(g.crystal_system_str(), "") if g else ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def _vecino_mas_cercano(frac: np.ndarray, orto: np.ndarray) -> np.ndarray:
@@ -292,6 +307,53 @@ def _dibujar(datos: dict, n: int, modo: str):
     return m, pos, els
 
 
+def _giro() -> np.ndarray:
+    """Un poco girado (30° en vertical y 20° hacia adelante), para que se vea en 3D desde el principio."""
+    ay, ax = np.radians(-30), np.radians(20)
+    return np.array([[1, 0, 0], [0, np.cos(ax), -np.sin(ax)], [0, np.sin(ax), np.cos(ax)]]) @ \
+        np.array([[np.cos(ay), 0, np.sin(ay)], [0, 1, 0], [-np.sin(ay), 0, np.cos(ay)]])
+
+
+def ubicar_etiquetas(fuente: Path, celdas: int, reps: list[str], texto: str) -> tuple[list[dict], list[str]]:
+    """
+    Etiquetas numeradas de la hoja «Materiales» (columna «Etiquetas»): «Na = Ion sodio; Cl = Ion cloruro».
+    El selector es un elemento (el átomo de ese elemento más cerca del centro) o «Na#2» (el segundo más cerca).
+    Como cada vista (celda, cristal, compacto) tiene su propio centro, se guarda la posición en cada una.
+    """
+    from biomoleculas import leer_etiquetas
+    pares = leer_etiquetas(texto)
+    if not pares:
+        return [], []
+    datos = leer(fuente)
+    frac, elem, orto = datos["frac"], datos["elem"], datos["orto"]
+    giro = _giro()
+    vistas = {}
+    for rep in reps:
+        n = 1 if rep == "celda" else celdas
+        f, idx = _bloque(frac, n)
+        pos = (f @ orto.T - (np.array([n, n, n]) / 2.0) @ orto.T) @ giro.T
+        vistas[rep] = (pos, [elem[i] for i in idx])
+    res, avisos = [], []
+    for sel, txt in pares:
+        m = re.fullmatch(r"\s*([A-Za-z]{1,2})\s*(?:#\s*(\d+))?\s*", sel)
+        if not m:
+            avisos.append(f"«{sel}» no es un elemento (usa Na, Cl, Si… o Na#2)")
+            continue
+        el, k = m.group(1).capitalize(), int(m.group(2) or 1)
+        lugar = {}
+        for rep, (pos, els) in vistas.items():
+            cand = [i for i, e in enumerate(els) if e == el]
+            if len(cand) < k:
+                continue
+            cerca = sorted(cand, key=lambda i: float(np.linalg.norm(pos[i])))[k - 1]
+            lugar[rep] = [round(float(v), 2) for v in pos[cerca]]
+        if not lugar:
+            avisos.append(f"no hay átomos de {el} en este cristal")
+            continue
+        res.append({"n": len(res) + 1, "texto": txt, "pos": lugar})
+    return res, avisos
+
+
 def construir(fuente: Path, carpeta: Path, rid: str, celdas: int = 2) -> dict:
     """Fabrica <rid>-celda.glb, <rid>-cristal.glb y <rid>-compacto.glb; devuelve los datos para materiales.json."""
     datos = leer(fuente)
@@ -303,10 +365,7 @@ def construir(fuente: Path, carpeta: Path, rid: str, celdas: int = 2) -> dict:
         n -= 1
     carpeta.mkdir(parents=True, exist_ok=True)
     salida: dict = {"reps": {}}
-    # un poco girado (30° en vertical y 20° hacia adelante), para que se vea en 3D desde el principio
-    ay, ax = np.radians(-30), np.radians(20)
-    giro = np.array([[1, 0, 0], [0, np.cos(ax), -np.sin(ax)], [0, np.sin(ax), np.cos(ax)]]) @ \
-        np.array([[np.cos(ay), 0, np.sin(ay)], [0, 1, 0], [-np.sin(ay), 0, np.cos(ay)]])
+    giro = _giro()
     pos_cristal = None
     for rep, nn, modo in (("celda", 1, "bolas"), ("cristal", n, "bolas"), ("compacto", n, "compacto")):
         if rep == "cristal" and n == 1:
@@ -326,6 +385,7 @@ def construir(fuente: Path, carpeta: Path, rid: str, celdas: int = 2) -> dict:
         "formula_cod": datos["formula_cod"],
         "mineral": datos["mineral"],
         "grupo_espacial": datos["grupo"],
+        "sistema": datos["sistema"],
         "celda": datos["celda"],
         "atomos_celda": len(datos["elem"]),
         "leyenda": [{"color": JMOL.get(e, "#FF1493"), "texto": f"{NOMBRE.get(e, e)} ({e})"} for e in elementos],

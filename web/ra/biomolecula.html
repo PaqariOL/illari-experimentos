@@ -33,6 +33,15 @@
   #pie { font-size: 10.5px; color: #555; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
   #pie a { color: var(--azul); font-weight: 700; }
   #mas { margin-left: auto; }
+  /* etiquetas numeradas (columna «Etiquetas» del Excel) */
+  .senal { width: 28px; height: 28px; border-radius: 14px; border: 2px solid #fff; background: var(--azul); color: #fff; font: 900 14px system-ui, sans-serif;
+           display: flex; align-items: center; justify-content: center; padding: 0; box-shadow: 0 2px 5px rgba(0,0,0,.45); }
+  .senal[data-visible="false"] { opacity: .45; }
+  .senal.on { background: #F5B400; color: #111; }
+  #senalTexto { font-size: 13px; line-height: 1.35; background: #FFF3D6; border-radius: 10px; padding: 6px 9px; display: none; }
+  #senalTexto.ver { display: block; }
+  #senalTexto b { color: var(--azul); }
+  #senalAyuda { font-size: 11.5px; color: #444; display: none; }
   #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 16px; }
 </style>
 </head>
@@ -43,6 +52,8 @@
 <div id="panel">
   <div id="reps"><button data-rep="cintas">Cintas</button><button data-rep="palitos">Palitos</button><button data-rep="superficie">Superficie</button></div>
   <div id="leyenda"></div>
+  <div id="senalAyuda"></div>
+  <div id="senalTexto"></div>
   <div id="desc"></div>
   <div id="pie"><span id="fuente"></span><a id="rcsb" target="_blank" rel="noopener">RCSB</a><a id="mas" target="_blank" rel="noopener">Leer más en PDB-101 ↗</a></div>
 </div>
@@ -79,6 +90,35 @@
       x.onclick = () => { if (!x.disabled) { rep = x.dataset.rep; poner(); } };
     });
     poner();
+    // etiquetas numeradas: botones «hotspot» de model-viewer que siguen al modelo
+    const etq = b.etiquetas || [];
+    const posDe = (e) => { const p = e.pos ? e.pos[rep] : [e.x, e.y, e.z]; return p ? `${p[0]}m ${p[1]}m ${p[2]}m` : null; };
+    let activa = 0;
+    const elegir = (n) => {
+      activa = activa === n ? 0 : n;
+      document.querySelectorAll('.senal').forEach((x) => x.classList.toggle('on', Number(x.dataset.n) === activa));
+      const e = etq.find((x) => x.n === activa);
+      $('senalTexto').classList.toggle('ver', !!e);
+      $('senalTexto').innerHTML = e ? `<b>${e.n}.</b> ${e.texto.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}` : '';
+      ajustar();
+    };
+    etq.forEach((e) => {
+      const bt = document.createElement('button');
+      bt.className = 'senal'; bt.slot = `hotspot-${e.n}`; bt.dataset.n = e.n; bt.textContent = e.n;
+      bt.dataset.position = posDe(e) || '0m 0m 0m'; bt.dataset.normal = '0m 0m 1m';
+      bt.style.display = posDe(e) ? '' : 'none';
+      bt.setAttribute('aria-label', `${e.n}: ${e.texto}`);
+      bt.onclick = () => elegir(e.n);
+      $('visor').appendChild(bt);
+    });
+    if (etq.length) { $('senalAyuda').style.display = 'block'; $('senalAyuda').textContent = `Toca los números (1 a ${etq.length}) para saber qué es cada parte.`; }
+    // al cambiar de vista (materiales), cada número va a su lugar en esa vista
+    $('visor').addEventListener('load', () => etq.forEach((e) => {
+      const p = posDe(e), bt = document.querySelector(`.senal[data-n="${e.n}"]`);
+      if (!bt) return;
+      bt.style.display = p ? '' : 'none';
+      if (p) $('visor').updateHotspot({ name: `hotspot-${e.n}`, position: p });
+    }));
     // el visor ocupa el espacio entre el título y el panel
     const ajustar = () => { $('visor').style.bottom = (innerHeight - $('panel').getBoundingClientRect().top + 6) + 'px'; };
     ajustar(); addEventListener('resize', ajustar);

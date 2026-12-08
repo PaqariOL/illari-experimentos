@@ -80,6 +80,18 @@
   #reacReps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
   #reacReps button:disabled { opacity: .35; }
   body.reac #etiquetas { display: none; }
+  /* etiquetas numeradas de biomoléculas y materiales (columna «Etiquetas» del Excel): tocar un número muestra su texto */
+  #senales { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+  .senal { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 15px; border: 2px solid #fff; background: var(--azul);
+           color: #fff; font: 900 15px system-ui, sans-serif; display: flex; align-items: center; justify-content: center; pointer-events: auto;
+           box-shadow: 0 2px 6px rgba(0,0,0,.5); padding: 0; transition: opacity .2s; }
+  .senal.atras { opacity: .5; }
+  .senal.on { background: #F5B400; color: #111; transform: scale(1.12); }
+  #senalGlobo { position: fixed; z-index: 4; display: none; max-width: min(78vw, 320px); padding: 8px 12px; border-radius: 12px; background: rgba(255,255,255,.95);
+                color: #111; font-size: 14px; font-weight: 600; line-height: 1.35; box-shadow: 0 3px 10px rgba(0,0,0,.35); pointer-events: none; }
+  #senalGlobo b { color: var(--azul); }
+  #reacSenales { display: none; font-size: 12px; color: #333; }
+  #reacSenales.ver { display: block; }
   .modo-clase #captura, .modo-clase #rec, .modo-clase #btnAyuda { display: none !important; }
   #captura { position: fixed; z-index: 5; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
   #captura button { width: 52px; height: 52px; border-radius: 26px; border: 0; display: flex; align-items: center; justify-content: center;
@@ -154,8 +166,11 @@
 
 <div id="orbitales"><div id="orbChips"></div><div id="orbTexto"></div></div>
 
+<div id="senales"></div>
+<div id="senalGlobo"></div>
 <div id="reacPanel">
   <div id="reacLeyenda"></div>
+  <div id="reacSenales"></div>
   <div id="reacFila">
     <button id="reacPlay" type="button" aria-label="Pausar">❚❚</button>
     <div style="flex:1"><input id="reacBarra" type="range" min="0" max="1" step="0.001" value="0" aria-label="Avance de la reacción" />
@@ -565,6 +580,7 @@ function dibujarMolecula() {
   });
   if (orbitalActivo) seguirOrbital();
   render.render(escena, camara);
+  actualizarSenales();
 }
 
 // ============================================================ Orbitales (calculados al publicar; ver scripts/orbitales.py)
@@ -775,7 +791,7 @@ async function prepararReaccion(r) {
     document.body.classList.add('bio');
     if (r.mat) {
       $('reacReps').innerHTML = '<button data-rep="celda">Celda</button><button data-rep="cristal">Cristal</button><button data-rep="compacto">Esferas</button>';
-      $('reacPie').textContent = `COD ${r.codigo} · ${r.formula || ''}${r.grupo_espacial ? ' · grupo ' + r.grupo_espacial : ''} · datos: Crystallography Open Database (crystallography.net)`;
+      $('reacPie').textContent = `COD ${r.codigo} · ${r.formula || ''}${r.sistema ? ' · ' + r.sistema.toLowerCase() : ''}${r.grupo_espacial ? ' · grupo ' + r.grupo_espacial : ''} · datos: Crystallography Open Database (crystallography.net)`;
     } else
     $('reacPie').textContent = `Estructura PDB ${r.codigo} · datos: RCSB PDB (rcsb.org)${r.ligandos?.length ? ' · en palitos: ' + r.ligandos.slice(0, 4).join(', ') : ''}`;
     document.querySelectorAll('#reacReps button').forEach((b) => {
@@ -788,6 +804,7 @@ async function prepararReaccion(r) {
         cargarRigido(r.reps[r.rep].archivo, mRigido).catch(() => avisar('No se pudo cargar. Revisa tu conexión.', 2600));
       };
     });
+    prepararSenales(r);
   } else $('reacPie').textContent = 'Orbitales localizados (IBO) · ' + r.metodo + ' · solo ilustrativo';
   $('reacPanel').classList.add('ver');
   calcularZona();
@@ -824,6 +841,84 @@ async function prepararReaccion(r) {
 }
 // Carga un .glb rígido (reacción o biomolécula) que sigue a los puntos de referencia; reemplaza al anterior
 let mRigido = { x: 0, y: 0, z: 0 }, ambienteListo = false;
+
+// ---- etiquetas numeradas (biomoléculas y materiales): se dibujan como botones que siguen al modelo
+let senales = [], senalReac = null, senalActiva = 0;
+const posSenal = (e) => (e.pos ? e.pos[senalReac.rep] : e); // materiales: una posición por vista (celda, cristal, esferas)
+function prepararSenales(r) {
+  senalReac = r;
+  senales = (r.etiquetas || []).map((e) => {
+    const b = document.createElement('button');
+    b.className = 'senal'; b.textContent = e.n; b.type = 'button';
+    b.setAttribute('aria-label', `${e.n}: ${e.texto}`);
+    b.onclick = (ev) => { ev.stopPropagation(); elegirSenal(senalActiva === e.n ? 0 : e.n); };
+    $('senales').appendChild(b);
+    return { ...e, boton: b, sx: -100, sy: -100, visible: false };
+  });
+  if (!senales.length) return;
+  $('reacSenales').classList.add('ver');
+  $('reacSenales').textContent = `Toca los números (1 a ${senales.length}) para saber qué es cada parte.`;
+}
+function elegirSenal(n) {
+  senalActiva = n;
+  senales.forEach((s) => s.boton.classList.toggle('on', s.n === n));
+  const s = senales.find((x) => x.n === n);
+  $('senalGlobo').style.display = s ? 'block' : 'none';
+  if (s) $('senalGlobo').innerHTML = `<b>${s.n}.</b> ${s.texto.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}`;
+  if (s) ultimaInteraccion = performance.now(); // que no siga girando solo mientras se lee
+}
+function actualizarSenales() {
+  if (!senales.length) return;
+  const sinModelo = !grupoOrb;
+  const cz = grupoOrb ? grupoOrb.matrix.elements[14] : 0;
+  for (const s of senales) {
+    const p = posSenal(s);
+    s.visible = !sinModelo && !!p;
+    if (!s.visible) { s.boton.style.display = 'none'; continue; }
+    const v = new THREE.Vector3((p.x ?? p[0]) - mRigido.x, (p.y ?? p[1]) - mRigido.y, (p.z ?? p[2]) - mRigido.z).applyMatrix4(grupoOrb.matrix);
+    const q = aPantalla(v);
+    s.sx = q.x; s.sy = q.y; s.atras = v.z < cz - 0.5;
+    s.boton.style.display = 'flex';
+    s.boton.style.left = q.x + 'px'; s.boton.style.top = q.y + 'px';
+    s.boton.classList.toggle('atras', s.atras && s.n !== senalActiva);
+  }
+  const a = senales.find((x) => x.n === senalActiva && x.visible);
+  const g = $('senalGlobo');
+  if (!a) { g.style.display = 'none'; return; }
+  g.style.display = 'block';
+  const w = g.offsetWidth, h = g.offsetHeight;
+  g.style.left = Math.max(8, Math.min(W - w - 8, a.sx - w / 2)) + 'px';
+  g.style.top = Math.max(70, a.sy - h - 24) + 'px';
+}
+// en la foto y el video: los números y, si hay uno elegido, su texto
+function dibujarSenales(g) {
+  g.save();
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const s of senales) {
+    if (!s.visible) continue;
+    g.globalAlpha = s.atras && s.n !== senalActiva ? 0.5 : 1;
+    g.fillStyle = s.n === senalActiva ? '#F5B400' : '#1B2F6E'; g.strokeStyle = '#fff'; g.lineWidth = 2;
+    g.beginPath(); g.arc(s.sx, s.sy, 15, 0, 2 * Math.PI); g.fill(); g.stroke();
+    g.fillStyle = s.n === senalActiva ? '#111' : '#fff'; g.font = '900 15px system-ui, sans-serif';
+    g.fillText(String(s.n), s.sx, s.sy + 1);
+  }
+  g.globalAlpha = 1;
+  const a = senales.find((x) => x.n === senalActiva && x.visible), el = $('senalGlobo');
+  if (a && el.style.display !== 'none') {
+    const r = el.getBoundingClientRect();
+    g.fillStyle = 'rgba(255,255,255,.95)';
+    g.beginPath(); if (g.roundRect) g.roundRect(r.left, r.top, r.width, r.height, 12); else g.rect(r.left, r.top, r.width, r.height); g.fill();
+    g.fillStyle = '#111'; g.font = '600 14px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+    // texto en varias líneas dentro del globo
+    const palabras = `${a.n}. ${a.texto}`.split(' '); let linea = '', y = r.top + 8;
+    for (const p of palabras) {
+      const prueba = linea ? linea + ' ' + p : p;
+      if (g.measureText(prueba).width > r.width - 24 && linea) { g.fillText(linea, r.left + 12, y); linea = p; y += 19; } else linea = prueba;
+    }
+    if (linea) g.fillText(linea, r.left + 12, y);
+  }
+  g.restore();
+}
 async function cargarRigido(archivo, m) {
   cargador = cargador || await cargadorGLB();
   const [gltf, { RoomEnvironment }] = await Promise.all([cargador.loadAsync(archivo), import('three/addons/environments/RoomEnvironment.js')]);
@@ -1242,6 +1337,7 @@ function componer(g, W, H) {
     g.lineWidth = 2; g.strokeStyle = clara ? '#000' : '#fff'; g.fillStyle = clara ? '#fff' : '#111';
     g.strokeText(e.textContent, x, y); g.fillText(e.textContent, x, y);
   });
+  if (senales.length) dibujarSenales(g);
   // barra superior: degradado, logo y nombre de la molécula
   const rb = $('barra').getBoundingClientRect();
   const sombra = g.createLinearGradient(0, 0, 0, rb.bottom);

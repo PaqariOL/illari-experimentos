@@ -547,6 +547,7 @@ def leer_biomoleculas(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
     col = lambda *n: next((enc[x] for x in n if x in enc), None)  # noqa: E731
     c_nom, c_pdb, c_sec = col("nombre"), col("codigo-pdb", "pdb", "codigo"), col("seccion")
     c_cat, c_rep, c_desc, c_enl = col("categoria"), col("representacion", "representacion-inicial"), col("descripcion"), col("pdb-101", "enlace", "pdb101")
+    c_etq = col("etiquetas")
     if not (c_nom and c_pdb):
         avisos.append("Biomoléculas: faltan las columnas «Nombre» y «Código PDB».")
         return []
@@ -592,9 +593,19 @@ def leer_biomoleculas(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
             reps[rep] = {"archivo": f"biomoleculas/{archivo}", "kb": d["kb"]}
         pedida = REPS_BIO.get(_clave(val(c_rep)), "cintas")
         seccion = val(c_sec) or SECCIONES_BIO[0]
+        # etiquetas numeradas («HEM = Grupo hemo; A:87 = Histidina»): se ubican en cada publicación (no rehacen los .glb)
+        etiquetas = []
+        if val(c_etq):
+            try:
+                etiquetas, malas = bio.ubicar_etiquetas(bio.descargar(codigo, CACHE), val(c_etq))
+                for m in malas:
+                    avisos.append(f"Biomoléculas, fila {fila} ('{nombre}'), etiquetas: {m}.")
+            except Exception as e:  # noqa: BLE001
+                avisos.append(f"Biomoléculas, fila {fila} ('{nombre}'): no se pudieron ubicar las etiquetas ({e}).")
         datos.update({
             "id": bid, "nombre": nombre, "codigo": codigo, "seccion": seccion, "categoria": val(c_cat) or "Otras",
             "rep": pedida if pedida in reps else "cintas", "reps": reps, "descripcion": val(c_desc), "pdb101": val(c_enl),
+            **({"etiquetas": etiquetas} if etiquetas else {}),
         })
         ids.add(bid)
         lista.append(datos)
@@ -628,6 +639,7 @@ def leer_materiales(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
     col = lambda *n: next((enc[x] for x in n if x in enc), None)  # noqa: E731
     c_nom, c_cod, c_for, c_min = col("nombre"), col("codigo-cod", "cod", "codigo"), col("formula"), col("mineral-ingles", "mineral", "busqueda")
     c_sec, c_tema, c_cel, c_rep, c_desc = col("seccion"), col("tema", "categoria"), col("celdas"), col("representacion"), col("descripcion")
+    c_etq = col("etiquetas")
     if not (c_nom and (c_cod or c_for)):
         avisos.append("Materiales: faltan las columnas «Nombre» y «Código COD» o «Fórmula».")
         return []
@@ -691,10 +703,19 @@ def leer_materiales(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
             shutil.copy2(cache / d["archivo"], carpeta / archivo)
             reps[rep] = {"archivo": f"materiales/{archivo}", "kb": d["kb"]}
         pedida = REPS_MAT.get(_clave(val(c_rep)), "cristal")
+        etiquetas = []
+        if val(c_etq):
+            try:
+                etiquetas, malas = mat.ubicar_etiquetas(mat.descargar(cod, CACHE), datos.get("celdas", celdas), list(datos["reps"]), val(c_etq))
+                for m in malas:
+                    avisos.append(f"Materiales, fila {fila} ('{nombre}'), etiquetas: {m}.")
+            except Exception as e:  # noqa: BLE001
+                avisos.append(f"Materiales, fila {fila} ('{nombre}'): no se pudieron ubicar las etiquetas ({e}).")
         datos.update({
             "id": mid, "nombre": nombre, "codigo": cod, "formula": formula or datos.get("formula_cod", ""),
             "seccion": val(c_sec) or SECCIONES_MAT[0], "categoria": val(c_tema) or "Otros",
             "rep": pedida if pedida in reps else next(iter(reps)), "reps": reps, "descripcion": val(c_desc),
+            **({"etiquetas": etiquetas} if etiquetas else {}),
         })
         ids.add(mid)
         lista.append(datos)
