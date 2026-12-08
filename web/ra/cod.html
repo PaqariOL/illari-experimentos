@@ -75,7 +75,17 @@
   <div style="font-size:11px;color:#555">Datos: Crystallography Open Database (crystallography.net). Nombres de minerales en inglés o fórmula (NaCl, SiO2).</div>
 </div>
 <script>
-const COD = 'https://www.crystallography.net/cod/';
+const ESPEJOS = ['https://www.crystallography.net/cod/', 'https://qiserver.ugr.es/cod/']; // COD principal y su espejo (Granada)
+let COD = ESPEJOS[0];
+// pide a la COD y, si no responde, a su espejo
+async function pedirCOD(ruta) {
+  let ultimo;
+  for (const base of [COD, ...ESPEJOS.filter((b) => b !== COD)]) {
+    try { const r = await fetch(base + ruta); if (r.ok || r.status === 404) { COD = base; return r; } ultimo = new Error('HTTP ' + r.status); }
+    catch (e) { ultimo = e; }
+  }
+  throw ultimo;
+}
 const $ = (id) => document.getElementById(id);
 const estado = (t) => ($('estado').textContent = t);
 const q = new URLSearchParams(location.search);
@@ -102,7 +112,7 @@ function hill(t) {
   const id = (q.get('id') || '').trim();
   if (!id && q.has('q')) return buscar(q.get('q'));
   if (!/^\d{7}$/.test(id)) return estado('Código COD no válido (7 cifras, por ejemplo 9008564).');
-  $('codweb').href = `${COD}${id}.html`;
+  $('codweb').href = `${ESPEJOS[0]}${id}.html`;
   $('titulo').textContent = q.get('nombre') || `COD ${id}`;
   document.title = $('titulo').textContent + ' · Illari OpenLab';
   let cif = '';
@@ -110,7 +120,7 @@ function hill(t) {
   if (h) { try { cif = decodeURIComponent(h[1]); } catch { cif = ''; } }
   if (!cif) {
     try {
-      const r = await fetch(`${COD}${id}.cif`);
+      const r = await pedirCOD(`${id}.cif`);
       if (!r.ok) throw new Error(r.status === 404 ? 'no existe' : 'error');
       cif = await r.text();
     } catch (e) {
@@ -177,7 +187,7 @@ async function buscar(texto) {
   $('bmsg').textContent = 'Buscando…';
   let filas;
   try {
-    const r = await fetch(`${COD}result?${params}`);
+    const r = await pedirCOD(`result?${params}`);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     filas = await r.json();
   } catch (e) {

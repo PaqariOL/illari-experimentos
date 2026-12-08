@@ -30,8 +30,10 @@ import numpy as np
 from biomoleculas import Malla, cilindros, esferas, _comprimir
 
 VERSION = "m2"
-COD_CIF = "https://www.crystallography.net/cod/{}.cif"
-COD_BUSCAR = "https://www.crystallography.net/cod/result?"
+# la COD principal y su espejo oficial (Universidad de Granada): si una no responde se usa la otra
+ESPEJOS = ["https://www.crystallography.net/cod/", "https://qiserver.ugr.es/cod/"]
+COD_CIF = ESPEJOS[0] + "{}.cif"
+COD_BUSCAR = ESPEJOS[0] + "result?"
 MAX_ATOMOS_CELDA = 400        # sitios en una celda; más que esto ya no es un cristal «de clase»
 MAX_ATOMOS_CRISTAL = 3000     # átomos dibujados en n × n × n
 COLOR_ARISTA = "#7A8699"
@@ -66,6 +68,16 @@ class ErrorMaterial(Exception):
 
 
 def _bajar(url: str, intentos: int = 3) -> bytes:
+    """Descarga de la COD; si la principal falla (no por 404), lo intenta en el espejo."""
+    try:
+        return _bajar_de(url, intentos)
+    except ErrorMaterial as e:
+        if "no existe" in str(e) or not url.startswith(ESPEJOS[0]):
+            raise
+        return _bajar_de(ESPEJOS[1] + url[len(ESPEJOS[0]):], 2)
+
+
+def _bajar_de(url: str, intentos: int = 3) -> bytes:
     error = None
     for k in range(intentos):
         try:
