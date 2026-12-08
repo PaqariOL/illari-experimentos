@@ -149,6 +149,9 @@ async function lista() {
     // biomoléculas del PDB: la lista, su visor y la versión en cintas (la más liviana); palitos y superficie, con internet
     archivos.push(['biomoleculas.json', 30 * KB], ['biomolecula.html', 6 * KB]);
     (datos.biomoleculas || []).forEach((b) => b.reps?.cintas && archivos.push([b.reps.cintas.archivo, (b.reps.cintas.kb || 200) * KB, 'bio']));
+    // materiales de la COD: son livianos, van las tres vistas (celda, cristal y esferas)
+    archivos.push(['materiales.json', 20 * KB], ['cristal.html', 6 * KB]);
+    (datos.materiales || []).forEach((m) => Object.values(m.reps || {}).forEach((r) => archivos.push([r.archivo, (r.kb || 60) * KB, 'mat'])));
   } else if (q.get('tema')) {
     const t = datos.temas.find((x) => x.id === q.get('tema'));
     if (!t) throw new Error('No se encontró el tema.');
@@ -244,13 +247,15 @@ try {
     const orbitales = grupo((a) => a.clase === 'orbital');
     const reacciones = grupo((a) => a.clase === 'reaccion');
     const bios = grupo((a) => a.clase === 'bio');
+    const mats = grupo((a) => a.clase === 'mat');
     const detector = grupo((a) => /mediapipe|hand_landmarker/.test(a.url));
-    const resto = total - modelos - orbitales - reacciones - bios - detector;
+    const resto = total - modelos - orbitales - reacciones - bios - mats - detector;
     $('detalle').innerHTML = [
       modelos ? `<li>${tipo === 'tema' ? 'Modelos 3D del tema' : tipo === 'todo' ? 'Moléculas del catálogo' : 'Archivo de la molécula'}: ${mb(modelos)}</li>` : '',
       orbitales ? `<li>Orbitales de las moléculas: ${mb(orbitales)}</li>` : '',
       reacciones ? `<li>Reacciones: ${mb(reacciones)}</li>` : '',
       bios ? `<li>Moléculas de la vida (en cintas): ${mb(bios)}</li>` : '',
+      mats ? `<li>Materiales (cristales): ${mb(mats)}</li>` : '',
       detector ? `<li>Detector de manos (una sola vez): ${mb(detector)}</li>` : '',
       resto ? `<li>${tipo === 'todo' ? 'Átomos, Modo clase, hojas, visores y librerías' : 'Visores y librerías (una sola vez)'}: ${mb(resto)}</li>` : '',
     ].join('');

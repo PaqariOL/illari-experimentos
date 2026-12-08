@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Cristal · Illari OpenLab</title>
+<!--
+  Cualquier cristal de la Crystallography Open Database (COD, dominio público), sin servidores propios:
+    cod.html?id=9008564                → descarga el CIF de crystallography.net (si el navegador lo permite)
+    cod.html?id=9008564#cif=<CIF>       → la app ya descargó el CIF y lo pasa en el enlace (no depende de CORS)
+    cod.html?q=quartz | ?q=SiO2         → búsqueda en el navegador
+  Celda unitaria · cristal 2×2×2 · esferas; cámara de fondo (trasera/frontal) y gestos con el dedo.
+-->
+<script src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"></script>
+<style>
+  :root { --fondo: #B8E3E9; --azul: #1B2F6E; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fondo); font-family: system-ui, -apple-system, Roboto, sans-serif; color: #111; }
+  body.cam { background: #000; }
+  #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+  body.cam #video { display: block; }
+  #video.espejo { transform: scaleX(-1); }
+  #visor { position: fixed; left: 0; right: 0; top: 0; bottom: 0; }
+  #barra { position: fixed; z-index: 5; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; }
+  body.cam #barra { background: linear-gradient(rgba(0,0,0,.45), rgba(0,0,0,0)); }
+  #titulo { flex: 1; min-width: 0; font-weight: 800; font-size: 17px; color: var(--azul); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.cam #titulo { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .icono { width: 42px; height: 42px; border: 0; border-radius: 21px; background: rgba(255,255,255,.88); color: var(--azul); font-size: 19px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,.3); flex: none; }
+  #btnGirar { display: none; }
+  body.cam #btnGirar { display: flex; }
+  #panel { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); background: rgba(255,255,255,.92); border-radius: 16px; padding: 9px 11px;
+           display: flex; flex-direction: column; gap: 7px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  #reps { display: flex; gap: 6px; }
+  #reps button { flex: 1; height: 38px; border: 2px solid #111; background: #fff; font-weight: 800; font-size: 13.5px; }
+  #reps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+  #info { font-size: 12.5px; line-height: 1.35; }
+  #pie { font-size: 10.5px; color: #555; display: flex; gap: 10px; flex-wrap: wrap; }
+  #pie a { color: var(--azul); font-weight: 700; }
+  #estado { position: fixed; z-index: 6; left: 50%; top: 45%; transform: translate(-50%, -50%); background: rgba(0,0,0,.6); color: #fff; padding: 10px 16px; border-radius: 14px; font-weight: 700; text-align: center; max-width: 86%; }
+  #estado:empty { display: none; }
+  /* modo búsqueda: pdb.html?q=insulin */
+  #busqueda { display: none; position: fixed; z-index: 7; inset: 0; overflow: auto; background: var(--fondo); padding: calc(env(safe-area-inset-top) + 12px) 14px 20px; }
+  body.buscar #busqueda { display: block; }
+  #busqueda h1 { font-size: 19px; color: var(--azul); margin: 4px 0 10px; }
+  #busqueda form { display: flex; gap: 8px; margin-bottom: 10px; }
+  #busqueda input { flex: 1; min-width: 0; height: 46px; border: 2px solid #111; padding: 0 10px; font-size: 16px; background: #fff; }
+  #busqueda form button { width: 52px; border: 0; background: var(--azul); color: #fff; font-size: 20px; }
+  .res { display: flex; gap: 10px; align-items: center; background: #fff; border: 2px solid #111; padding: 9px; margin-bottom: 8px; color: #111; text-decoration: none; }
+  .res b { background: var(--azul); color: #fff; padding: 6px 8px; font-size: 14px; flex: none; }
+  .res span { font-size: 13.5px; line-height: 1.3; }
+  .res small { display: block; color: #555; margin-top: 2px; }
+  #bmsg { font-size: 13.5px; margin: 6px 0 10px; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<div id="visor"></div>
+<div id="barra">
+  <div id="titulo">Cristal</div>
+  <button class="icono" id="btnGirar" aria-label="Cambiar a la otra cámara" title="Cámara trasera / frontal">🔄</button>
+  <button class="icono" id="btnCam" aria-label="Ver con la cámara de fondo" title="Cámara de fondo">📷</button>
+  <button class="icono" id="btnCentrar" aria-label="Centrar" title="Centrar">⟲</button>
+</div>
+<div id="panel">
+  <div id="reps"><button data-rep="celda" class="on">Celda</button><button data-rep="cristal">Cristal 2×2×2</button><button data-rep="esferas">Esferas</button></div>
+  <div id="info"></div>
+  <div id="pie"><span>Datos: Crystallography Open Database (COD) · visor 3Dmol.js</span><a id="codweb" target="_blank" rel="noopener">Ver en la COD ↗</a></div>
+</div>
+<div id="estado">Cargando…</div>
+<div id="busqueda">
+  <h1>Buscar cristales en la COD</h1>
+  <form id="bform"><input id="bq" type="search" placeholder="quartz, calcite, NaCl, 9008564…" autocomplete="off"><button aria-label="Buscar">🔍</button></form>
+  <div id="bmsg"></div>
+  <div id="blista"></div>
+  <div style="font-size:11px;color:#555">Datos: Crystallography Open Database (crystallography.net). Nombres de minerales en inglés o fórmula (NaCl, SiO2).</div>
+</div>
+<script>
+const COD = 'https://www.crystallography.net/cod/';
+const $ = (id) => document.getElementById(id);
+const estado = (t) => ($('estado').textContent = t);
+const q = new URLSearchParams(location.search);
+// «- Cl Na -» → «NaCl», «O2 Si» → «SiO₂» (como en clase: primero el menos electronegativo; orgánicas: C, H y el resto)
+const EN = { H: 2.2, Li: 0.98, Be: 1.57, B: 2.04, C: 2.55, N: 3.04, O: 3.44, F: 3.98, Na: 0.93, Mg: 1.31, Al: 1.61, Si: 1.9, P: 2.19, S: 2.58, Cl: 3.16, K: 0.82, Ca: 1, Ti: 1.54, V: 1.63, Cr: 1.66, Mn: 1.55, Fe: 1.83, Co: 1.88, Ni: 1.91, Cu: 1.9, Zn: 1.65, Ga: 1.81, Ge: 2.01, As: 2.18, Se: 2.55, Br: 2.96, Sr: 0.95, Zr: 1.33, Ag: 1.93, Cd: 1.69, Sn: 1.96, Te: 2.1, I: 2.66, Cs: 0.79, Ba: 0.89, Au: 2.54, Hg: 2, Pb: 2.33 };
+function formulaBonita(f) {
+  const partes = String(f || '').replace(/-/g, ' ').trim().split(/\s+/).filter(Boolean).map((p) => p.match(/^([A-Z][a-z]?)(.*)$/)).filter(Boolean);
+  const els = partes.map((m) => m[1]);
+  if (!(els.includes('C') && els.includes('H'))) partes.sort((a, b) => (EN[a[1]] ?? 2) - (EN[b[1]] ?? 2));
+  return partes.map((m) => m[1] + (m[2] ? `<sub>${m[2]}</sub>` : '')).join('');
+}
+// «NaCl», «SiO2», «CaCO3» → «Cl Na», «O2 Si», «C Ca O3» (Hill, como la COD)
+function hill(t) {
+  const partes = [...String(t).matchAll(/([A-Z][a-z]?)(\d*)/g)].filter((m) => m[1]);
+  if (!partes.length || partes.map((m) => m[0]).join('') !== String(t).replace(/\s+/g, '')) return '';
+  const c = {};
+  partes.forEach(([, e, n]) => (c[e] = (c[e] || 0) + (n ? +n : 1)));
+  const els = Object.keys(c);
+  const orden = c.C ? ['C', ...(c.H ? ['H'] : []), ...els.filter((e) => e !== 'C' && e !== 'H').sort()] : els.sort();
+  return orden.map((e) => e + (c[e] === 1 ? '' : c[e])).join(' ');
+}
+
+(async () => {
+  const id = (q.get('id') || '').trim();
+  if (!id && q.has('q')) return buscar(q.get('q'));
+  if (!/^\d{7}$/.test(id)) return estado('Código COD no válido (7 cifras, por ejemplo 9008564).');
+  $('codweb').href = `${COD}${id}.html`;
+  $('titulo').textContent = q.get('nombre') || `COD ${id}`;
+  document.title = $('titulo').textContent + ' · Illari OpenLab';
+  let cif = '';
+  const h = location.hash.match(/(?:^#|&)cif=([^&]*)/);
+  if (h) { try { cif = decodeURIComponent(h[1]); } catch { cif = ''; } }
+  if (!cif) {
+    try {
+      const r = await fetch(`${COD}${id}.cif`);
+      if (!r.ok) throw new Error(r.status === 404 ? 'no existe' : 'error');
+      cif = await r.text();
+    } catch (e) {
+      return estado(e.message === 'no existe' ? `El código ${id} no existe en la COD.` : 'No se pudo descargar de la COD. Ábrelo desde la app (pestaña Materiales) o revisa tu conexión.');
+    }
+  }
+  if (!/_cell_length_a/.test(cif)) return estado('La COD no devolvió un cristal válido.');
+  const dato = (tag) => (cif.match(new RegExp(`^${tag}\\s+(.+)$`, 'm'))?.[1] || '').replace(/^['"]|['"]$/g, '').trim();
+  const formula = dato('_chemical_formula_sum');
+  const grupo = dato('_symmetry_space_group_name_H-M') || dato('_space_group_name_H-M_alt');
+  const nombre = dato('_chemical_name_mineral') || dato('_chemical_name_common') || '';
+  if (!q.get('nombre') && nombre) $('titulo').textContent = nombre.charAt(0).toUpperCase() + nombre.slice(1);
+  const a = ['a', 'b', 'c'].map((x) => parseFloat(dato('_cell_length_' + x)));
+  $('info').innerHTML = [formula ? formulaBonita(formula) : '', grupo ? 'grupo ' + grupo : '', a.every((x) => x) ? `celda ${a.map((x) => x.toFixed(2)).join(' × ')} Å` : ''].filter(Boolean).join(' · ');
+  const visor = $3Dmol.createViewer($('visor'), { backgroundColor: 'white', backgroundAlpha: 0, antialias: true });
+  let rep = '';
+  function poner(r) {
+    rep = r;
+    document.querySelectorAll('#reps button').forEach((b) => b.classList.toggle('on', b.dataset.rep === r));
+    visor.clear();
+    const m = visor.addModel(cif, 'cif', { doAssembly: true, normalizeAssembly: true, duplicateAssemblyAtoms: true });
+    visor.addUnitCell(m, { box: { color: '#7A8699' }, astyle: { hidden: true }, bstyle: { hidden: true }, cstyle: { hidden: true } });
+    if (r !== 'celda') visor.replicateUnitCell(2, 2, 2, m);
+    if (r === 'esferas') visor.setStyle({}, { sphere: { scale: 0.6, colorscheme: 'Jmol' } });
+    else visor.setStyle({}, { sphere: { scale: 0.28, colorscheme: 'Jmol' }, stick: { radius: 0.11, colorscheme: 'Jmol' } });
+    visor.zoomTo(); visor.zoom(0.8); visor.render();
+  }
+  document.querySelectorAll('#reps button').forEach((b) => (b.onclick = () => b.dataset.rep !== rep && poner(b.dataset.rep)));
+  try { poner(['celda', 'cristal', 'esferas'].includes(q.get('rep')) ? q.get('rep') : 'celda'); }
+  catch (e) { console.error(e); return estado('No se pudo dibujar este cristal.'); }
+  estado('');
+  $('btnCentrar').onclick = () => { visor.zoomTo(); visor.render(); };
+  const ajustar = () => { $('visor').style.bottom = (innerHeight - $('panel').getBoundingClientRect().top) + 'px'; $('visor').style.top = $('barra').getBoundingClientRect().bottom + 'px'; visor.resize(); visor.render(); };
+  ajustar(); addEventListener('resize', ajustar);
+  let flujo = null, frontal = false;
+  async function camara(on) {
+    if (flujo) flujo.getTracks().forEach((t) => t.stop());
+    flujo = null;
+    document.body.classList.toggle('cam', on);
+    if (!on) return;
+    try {
+      flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: frontal ? 'user' : 'environment' }, audio: false });
+      $('video').srcObject = flujo;
+      $('video').classList.toggle('espejo', frontal);
+    } catch { document.body.classList.remove('cam'); estado('No se pudo abrir la cámara (revisa el permiso).'); setTimeout(() => estado(''), 2500); }
+  }
+  $('btnCam').onclick = () => camara(!document.body.classList.contains('cam'));
+  $('btnGirar').onclick = () => { frontal = !frontal; camara(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden && flujo) camara(false); });
+})();
+
+// ---- búsqueda en el navegador: cod.html?q=quartz | ?q=SiO2
+async function buscar(texto) {
+  document.body.classList.add('buscar');
+  estado('');
+  document.title = 'Buscar cristales · Illari OpenLab';
+  $('bq').value = texto;
+  $('bform').onsubmit = (ev) => { ev.preventDefault(); const t = $('bq').value.trim(); if (t) location.search = '?q=' + encodeURIComponent(t); };
+  texto = (texto || '').trim();
+  if (!texto) return;
+  if (/^\d{7}$/.test(texto)) { location.replace('?id=' + texto); return; }
+  const f = hill(texto);
+  const params = new URLSearchParams(f ? { formula: f, format: 'json' } : { text: texto, strictmax: '4', format: 'json' });
+  $('bmsg').textContent = 'Buscando…';
+  let filas;
+  try {
+    const r = await fetch(`${COD}result?${params}`);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    filas = await r.json();
+  } catch (e) {
+    $('bmsg').innerHTML = `El navegador no pudo consultar la COD. <a href="${COD}result?${new URLSearchParams(f ? { formula: f } : { text: texto })}">Buscar en crystallography.net ↗</a>`;
+    return;
+  }
+  // un resultado por fórmula + mineral (la COD tiene muchas mediciones del mismo cristal)
+  const vistos = new Map();
+  for (const x of filas) {
+    const k = `${x.formula}|${(x.mineral || x.commonname || x.chemname || '').toLowerCase()}`;
+    if (!vistos.has(k)) vistos.set(k, x);
+    if (vistos.size >= 15) break;
+  }
+  if (!vistos.size) { $('bmsg').textContent = `No se encontró «${texto}». Prueba con el nombre del mineral en inglés o la fórmula (SiO2).`; return; }
+  $('bmsg').textContent = `${vistos.size} cristales para «${texto}»:`;
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  $('blista').innerHTML = [...vistos.values()].map((x) => {
+    const n = x.mineral || x.commonname || x.chemname || 'Cristal';
+    return `<a class="res" href="?id=${x.file}&nombre=${encodeURIComponent(n)}"><b>${x.file}</b><span>${esc(n)}<small>${formulaBonita(x.formula)}${x.sg ? ' · ' + esc(x.sg) : ''}</small></span></a>`;
+  }).join('');
+}
+</script>
+</body>
+</html>

@@ -603,6 +603,107 @@ def leer_biomoleculas(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
     return lista
 
 
+SECCIONES_MAT = ["Sales y cristales iónicos", "Metales", "Minerales y gemas", "Carbono y semiconductores", "Cristales moleculares"]
+REPS_MAT = {"celda": "celda", "celda-unitaria": "celda", "cristal": "cristal", "red": "cristal", "compacto": "compacto",
+            "esferas": "compacto", "empaquetamiento": "compacto"}
+
+
+def leer_materiales(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
+    """
+    Hoja «Materiales»: Nombre | Código COD | Fórmula | Mineral (inglés) | Sección | Tema | Celdas | Representación | Descripción.
+    Fila 2 = ejemplo. Solo se usa la Crystallography Open Database (COD, crystallography.net, dominio público).
+
+    Si «Código COD» está vacío se busca por fórmula (+ nombre del mineral) y se avisa qué código se eligió, para
+    fijarlo en el Excel si se quiere. Se publican ra/materiales/<id>-celda.glb, -cristal.glb (n×n×n) y -compacto.glb.
+    """
+    hoja = next((wb[n] for n in wb.sheetnames if _clave(n) == "materiales"), None)
+    if hoja is None:
+        return []
+    try:
+        import materiales as mat
+    except ImportError as e:
+        avisos.append(f"Materiales: falta una librería ({e}); se publican sin materiales.")
+        return []
+    enc = {_clave(_texto(hoja.cell(1, c).value)): c for c in range(1, hoja.max_column + 1) if hoja.cell(1, c).value}
+    col = lambda *n: next((enc[x] for x in n if x in enc), None)  # noqa: E731
+    c_nom, c_cod, c_for, c_min = col("nombre"), col("codigo-cod", "cod", "codigo"), col("formula"), col("mineral-ingles", "mineral", "busqueda")
+    c_sec, c_tema, c_cel, c_rep, c_desc = col("seccion"), col("tema", "categoria"), col("celdas"), col("representacion"), col("descripcion")
+    if not (c_nom and (c_cod or c_for)):
+        avisos.append("Materiales: faltan las columnas «Nombre» y «Código COD» o «Fórmula».")
+        return []
+    carpeta = carpeta_ra / "materiales"
+    lista, ids = [], set()
+    for fila in range(3, hoja.max_row + 1):  # fila 2 = ejemplo
+        val = lambda c: _texto(hoja.cell(fila, c).value) if c else ""  # noqa: E731
+        nombre = val(c_nom)
+        if not nombre:
+            continue
+        cod, formula, mineral = re.sub(r"\D", "", val(c_cod)), val(c_for), val(c_min)
+        mid = _clave(nombre)[:40]
+        if mid in ids:
+            avisos.append(f"Materiales, fila {fila}: '{nombre}' está repetido — se omite.")
+            continue
+        try:
+            celdas = max(1, min(int(float(val(c_cel) or 2)), 4))
+        except ValueError:
+            celdas = 2
+        fila_cod = {}
+        if not cod:
+            clave_res = hashlib.sha1(f"res|{mat.formula_hill(formula)}|{mineral.lower()}".encode()).hexdigest()[:12]
+            res = CACHE / f"mat-res-{clave_res}.json"
+            if res.is_file():
+                fila_cod = json.loads(res.read_text(encoding="utf-8"))
+            else:
+                try:
+                    fila_cod = mat.resolver(formula, mineral)
+                except Exception as e:  # noqa: BLE001
+                    avisos.append(f"Materiales, fila {fila} ('{nombre}'): {e} — se omite.")
+                    continue
+                CACHE.mkdir(parents=True, exist_ok=True)
+                res.write_text(json.dumps(fila_cod, ensure_ascii=False), encoding="utf-8")
+            cod = str(fila_cod.get("file", ""))
+            avisos.append(f"Materiales, fila {fila} ('{nombre}'): se usó COD {cod} ({fila_cod.get('mineral') or fila_cod.get('chemname') or ''}"
+                          f" {fila_cod.get('formula', '')}). Si quieres fijarlo, escríbelo en «Código COD».")
+        firma = hashlib.sha1(f"{mat.VERSION}|{cod}|{celdas}".encode()).hexdigest()[:12]
+        cache = CACHE / f"mat-{cod}-{firma}"
+        info = cache / "datos.json"
+        if not info.is_file():
+            try:
+                fuente = mat.descargar(cod, CACHE)
+                datos = mat.construir(fuente, cache, cod, celdas)
+            except mat.ErrorMaterial as e:
+                avisos.append(f"Materiales, fila {fila} ('{nombre}', COD {cod}): {e} — se omite.")
+                shutil.rmtree(cache, ignore_errors=True)
+                continue
+            except Exception as e:  # noqa: BLE001
+                avisos.append(f"Materiales, fila {fila} ('{nombre}', COD {cod}): no se pudo procesar ({e}) — se omite.")
+                shutil.rmtree(cache, ignore_errors=True)
+                continue
+            info.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+            print(f"   material COD {cod}: {datos['atomos_celda']} átomos por celda")
+        datos = json.loads(info.read_text(encoding="utf-8"))
+        if formula and fila_cod == {} and datos.get("formula_cod") and not mat._misma_formula(formula, datos["formula_cod"]):
+            avisos.append(f"Materiales, fila {fila} ('{nombre}'): la COD {cod} tiene fórmula {datos['formula_cod']}, no {formula}. Revisa el código.")
+        carpeta.mkdir(parents=True, exist_ok=True)
+        reps = {}
+        for rep, d in datos["reps"].items():
+            archivo = f"{mid}-{rep}.glb"
+            shutil.copy2(cache / d["archivo"], carpeta / archivo)
+            reps[rep] = {"archivo": f"materiales/{archivo}", "kb": d["kb"]}
+        pedida = REPS_MAT.get(_clave(val(c_rep)), "cristal")
+        datos.update({
+            "id": mid, "nombre": nombre, "codigo": cod, "formula": formula or datos.get("formula_cod", ""),
+            "seccion": val(c_sec) or SECCIONES_MAT[0], "categoria": val(c_tema) or "Otros",
+            "rep": pedida if pedida in reps else next(iter(reps)), "reps": reps, "descripcion": val(c_desc),
+        })
+        ids.add(mid)
+        lista.append(datos)
+    if lista:
+        print(f"✔ {len(lista)} materiales de la COD")
+    return lista
+
+
+
 def _modelo_desde_sdf(r: int, nombre: str, fuente: Path, avisos: list[str]) -> tuple[str, Path] | None:
     """Modelo de bolas y barras (.glb) desde un .sdf con coordenadas 3D (para los orbitales de filas sin SMILES)."""
     try:
@@ -916,6 +1017,7 @@ def generar(salida: Path, avisos: list[str]) -> dict | None:
     rutas = leer_rutas(wb, destino, avisos, temas, moleculas)
     reacciones = leer_reacciones(wb, destino, avisos)
     biomoleculas = leer_biomoleculas(wb, destino, avisos)
+    materiales = leer_materiales(wb, destino, avisos)
 
     ra = {
         "tipoCodigo": TIPO_CODIGO,
@@ -928,10 +1030,12 @@ def generar(salida: Path, avisos: list[str]) -> dict | None:
         "reacciones": reacciones,
         # en el paquete de la app van sin los puntos de referencia (solo los usa manos.html, desde biomoleculas.json)
         "biomoleculas": [{k: v for k, v in b.items() if k != "puntos"} for b in biomoleculas],
+        "materiales": [{k: v for k, v in m.items() if k != "puntos"} for m in materiales],
     }
     # el visor de reacciones (reaccion.html) lee su propia lista
     (destino / "reacciones.json").write_text(json.dumps(reacciones, ensure_ascii=False), encoding="utf-8")
     (destino / "biomoleculas.json").write_text(json.dumps(biomoleculas, ensure_ascii=False), encoding="utf-8")
+    (destino / "materiales.json").write_text(json.dumps(materiales, ensure_ascii=False), encoding="utf-8")
     (destino / "temas.json").write_text(json.dumps(ra, ensure_ascii=False), encoding="utf-8")
     total_kb = sum(v["kb"] for v in pub.hechos.values() if v)
     faltan_info = sorted({t["titulo"] for t in temas if not t["info"]})

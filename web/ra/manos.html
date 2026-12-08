@@ -197,6 +197,8 @@ if (CLASE) document.documentElement.classList.add('modo-clase');
 const VELOCIDAD_REACCION = 1 / 3; // la animación del .glb se ve a un tercio de su velocidad
 // ?bio=<id>&rep=cintas|palitos|superficie → una biomolécula del PDB (biomoleculas.json, scripts/biomoleculas.py)
 const BIO = params.get('bio');
+// ?mat=<id>&rep=celda|cristal|compacto → un cristal de la COD (materiales.json, scripts/materiales.py); usa el mismo modo que ?bio
+const MAT = params.get('mat');
 const MODELO_MANOS = params.get('modelo') ||
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
@@ -771,6 +773,10 @@ async function prepararReaccion(r) {
   });
   if (r.bio) {
     document.body.classList.add('bio');
+    if (r.mat) {
+      $('reacReps').innerHTML = '<button data-rep="celda">Celda</button><button data-rep="cristal">Cristal</button><button data-rep="compacto">Esferas</button>';
+      $('reacPie').textContent = `COD ${r.codigo} · ${r.formula || ''}${r.grupo_espacial ? ' · grupo ' + r.grupo_espacial : ''} · datos: Crystallography Open Database (crystallography.net)`;
+    } else
     $('reacPie').textContent = `Estructura PDB ${r.codigo} · datos: RCSB PDB (rcsb.org)${r.ligandos?.length ? ' · en palitos: ' + r.ligandos.slice(0, 4).join(', ') : ''}`;
     document.querySelectorAll('#reacReps button').forEach((b) => {
       b.disabled = !r.reps[b.dataset.rep];
@@ -795,7 +801,7 @@ async function prepararReaccion(r) {
   refCentrada = o.map((a) => ({ x: a.x - m.x, y: a.y - m.y, z: a.z - m.z }));
   qOrb = [1, 0, 0, 0];
   mRigido = m;
-  estado(r.bio ? 'Cargando la biomolécula…' : 'Cargando la reacción…');
+  estado(r.mat ? 'Cargando el cristal…' : r.bio ? 'Cargando la biomolécula…' : 'Cargando la reacción…');
   try {
     const gltf = await cargarRigido(r.bio ? r.reps[r.rep].archivo : r.archivo, m);
     const dentro = gltf.scene;
@@ -813,7 +819,7 @@ async function prepararReaccion(r) {
   } catch (e) {
     console.warn(e);
     estado('');
-    avisar(r.bio ? 'No se pudo cargar la biomolécula. Revisa tu conexión.' : 'No se pudo cargar la reacción. Revisa tu conexión.', 2600);
+    avisar(r.mat ? 'No se pudo cargar el cristal. Revisa tu conexión.' : r.bio ? 'No se pudo cargar la biomolécula. Revisa tu conexión.' : 'No se pudo cargar la reacción. Revisa tu conexión.', 2600);
   }
 }
 // Carga un .glb rígido (reacción o biomolécula) que sigue a los puntos de referencia; reemplaza al anterior
@@ -1285,7 +1291,7 @@ function componer(g, W, H) {
     g.drawImage($('grafica'), rg.left, rg.top, rg.width, rg.height);
   }
 }
-const nombreArchivo = () => 'illari-' + ((params.get('bio') || params.get('reac') || params.get('mol') || params.get('nombre') || 'molecula').normalize('NFD').replace(/[^a-z0-9-]/gi, '') || 'molecula');
+const nombreArchivo = () => 'illari-' + ((params.get('bio') || params.get('mat') || params.get('reac') || params.get('mol') || params.get('nombre') || 'molecula').normalize('NFD').replace(/[^a-z0-9-]/gi, '') || 'molecula');
 $('btnFoto').onclick = async () => {
   $('flash').style.opacity = 0.8; setTimeout(() => ($('flash').style.opacity = 0), 150);
   try { await IllariCaptura.foto(componer, nombreArchivo()); avisar('Foto guardada en Descargas'); }
@@ -1358,6 +1364,15 @@ async function cargarMolecula() {
     const datos = leerSDF(texto);
     return { ...datos, nombre: params.get('nombre') || datos.nombre || 'Molécula', info: params.get('info') || '' };
   }
+  if (MAT) {
+    let lista;
+    try { lista = await (await fetch('materiales.json', { cache: 'no-cache' })).json(); }
+    catch { throw new Error('No se pudo cargar la lista de materiales. Revisa tu conexión.'); }
+    const b = lista.find((x) => x.id === MAT);
+    if (!b) throw new Error('No se encontró ese material.');
+    const rep = b.reps[params.get('rep')] ? params.get('rep') : b.rep;
+    return { nombre: b.nombre, atomos: b.puntos, enlaces: [], info: b.descripcion || '', reaccion: { ...b, bio: true, mat: true, rep } };
+  }
   if (BIO) {
     let lista;
     try { lista = await (await fetch('biomoleculas.json', { cache: 'no-cache' })).json(); }
@@ -1417,7 +1432,7 @@ cargarMolecula().then((datos) => {
   if (reac) {
     prepararReaccion(reac);
     $('introSub').innerHTML = reac.bio
-      ? '✊ Puño y mueve la mano: gira la molécula.<br>☝️ Señala con el índice y mueve la mano: muévela.<br>✌️ Acerca o aleja la mano: zoom.<br>Abajo: cintas, palitos o superficie.'
+      ? '✊ Puño y mueve la mano: gira ' + (reac.mat ? 'el cristal' : 'la molécula') + '.<br>☝️ Señala con el índice y mueve la mano: muévelo.<br>✌️ Acerca o aleja la mano: zoom.<br>Abajo: ' + (reac.mat ? 'una celda, el cristal o las esferas.' : 'cintas, palitos o superficie.')
       : '✊ Puño y mueve la mano: gira la reacción.<br>☝️ Señala con el índice y mueve la mano: muévela.<br>✌️ Acerca o aleja la mano: zoom.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.';
   }
   const pedido = (params.get('orb') || '').toUpperCase();
@@ -1441,7 +1456,8 @@ cargarMolecula().then((datos) => {
   const b = $('btnEmpezar');
   b.disabled = false; b.textContent = 'Empezar';
   if (SIN_CAMARA) {
-    $('introSub').innerHTML = reac?.bio ? '☝️ Un dedo: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>Abajo: cintas, palitos o superficie.'
+    $('introSub').innerHTML = reac?.mat ? '☝️ Un dedo: gira el cristal.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>Abajo: una celda, el cristal o las esferas.'
+      : reac?.bio ? '☝️ Un dedo: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>Abajo: cintas, palitos o superficie.'
       : reac ? '☝️ Un dedo: gira la reacción.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.'
       : '☝️ Un dedo sobre un átomo: agárralo y estíralo.<br>☝️ Un dedo en el vacío: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.';
     $('btnCamara').style.display = 'none';
