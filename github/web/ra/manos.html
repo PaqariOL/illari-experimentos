@@ -1,0 +1,1476 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Con tus manos · Illari OpenLab</title>
+<script src="captura.js"></script>
+  <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); /* uso sin internet */</script>
+<style>
+  :root { --fondo: #B8E3E9; --azul: #1B2F6E; --panel: rgba(255, 255, 255, 0.86); --texto: #111; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d1b24; color: var(--texto);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; touch-action: none; user-select: none; }
+  #video, #escena, #manos { position: fixed; inset: 0; width: 100%; height: 100%; }
+  #video { object-fit: cover; background: linear-gradient(160deg, #20414f, #0d1b24); }
+  #video.espejo { transform: scaleX(-1); }
+  #escena { z-index: 1; }
+  #manos { z-index: 2; pointer-events: none; }
+  #etiquetas { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+  .etiqueta { position: absolute; transform: translate(-50%, -50%); font-weight: 800; font-size: 7px;
+    color: #111; text-shadow: 0 0 2px #fff, 0 0 2px #fff; }
+  .etiqueta.clara { color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; }
+
+  #barra { position: fixed; z-index: 5; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px;
+    padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; background: linear-gradient(rgba(0,0,0,.45), rgba(0,0,0,0)); }
+  #logo { height: 30px; }
+  #titulo { flex: 1; color: #fff; font-weight: 800; font-size: 17px; text-shadow: 0 1px 3px rgba(0,0,0,.6);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icono { width: 42px; height: 42px; border: 0; border-radius: 21px; background: rgba(255,255,255,.88); color: var(--azul);
+    display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; box-shadow: 0 2px 4px rgba(0,0,0,.3); }
+  .icono:active { opacity: .7; }
+  .icono svg { width: 22px; height: 22px; }
+
+  #estado { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 62px);
+    padding: 6px 12px; border-radius: 14px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
+
+  #aviso { position: fixed; z-index: 6; left: 50%; top: calc(env(safe-area-inset-top) + 130px); transform: translate(-50%, 0) scale(.9); opacity: 0;
+    max-width: 86%; padding: 10px 16px; border-radius: 14px; background: rgba(27,47,110,.94); color: #fff;
+    font-size: 15px; font-weight: 700; text-align: center; transition: opacity .25s, transform .25s; pointer-events: none; }
+  #aviso.ver { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+  #panel { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px);
+    display: flex; gap: 10px; align-items: stretch; padding: 10px; border-radius: 16px; background: var(--panel);
+    box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  #datos { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; font-size: 13px; }
+  .dato { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow: hidden; }
+  .dato b { font-weight: 800; }
+  .dato.foco { color: var(--azul); }
+  .dato.foco b::before { content: '▸ '; }
+  .valor { font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; }
+  .roto { color: #B22318; font-weight: 800; }
+  #grafica { width: 150px; height: 118px; flex: none; align-self: center; }
+  #panel.oculto { display: none; }
+  /* ---- modo orbitales ---- */
+  #orbitales { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); display: none;
+               flex-direction: column; gap: 6px; background: rgba(255,255,255,.9); border-radius: 16px; padding: 8px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  #orbitales.ver { display: flex; }
+  #orbChips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+  #orbChips button { flex: none; border: 0; border-radius: 14px; padding: 7px 12px; font-weight: 800; font-size: 13px; background: #E3EEF0; color: #111; }
+  #orbChips button.activo { background: #1B2F6E; color: #fff; }
+  #orbTexto { font-size: 12px; color: #222; line-height: 1.35; }
+  #orbTexto b { color: #1B2F6E; }
+  /* ---- modo reacción (?reac=id): orbitales IBO que cambian durante la reacción ---- */
+  #reacPanel { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); display: none;
+               flex-direction: column; gap: 6px; background: rgba(255,255,255,.9); border-radius: 16px; padding: 8px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+  #reacPanel.ver { display: flex; }
+  #reacLeyenda { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: #111; }
+  .rItem { display: flex; align-items: center; gap: 7px; }
+  .rPunto { width: 12px; height: 12px; border-radius: 6px; flex: none; }
+  #reacFila { display: flex; gap: 10px; align-items: center; }
+  #reacPlay { width: 42px; height: 42px; flex: none; border: 0; border-radius: 21px; background: var(--azul); color: #fff; font-size: 16px; }
+  #reacBarra { width: 100%; height: 26px; margin: 0; accent-color: var(--azul); }
+  .extremos { display: flex; justify-content: space-between; font-size: 11px; color: #333; }
+  #reacPie { font-size: 10.5px; color: #555; }
+  /* biomoléculas (?bio=id): sin animación, con botones de representación */
+  #reacReps { display: none; gap: 6px; }
+  body.bio #reacReps { display: flex; }
+  body.bio #reacFila { display: none; }
+  #reacReps button { flex: 1; height: 36px; border: 2px solid #111; border-radius: 0; background: #fff; font-weight: 800; font-size: 13px; color: #111; }
+  #reacReps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+  #reacReps button:disabled { opacity: .35; }
+  body.reac #etiquetas { display: none; }
+  .modo-clase #captura, .modo-clase #rec, .modo-clase #btnAyuda { display: none !important; }
+  #captura { position: fixed; z-index: 5; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
+  #captura button { width: 52px; height: 52px; border-radius: 26px; border: 0; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  #captura button:active { transform: scale(.92); }
+  #btnFoto { background: #fff; color: var(--azul); }
+  #btnFoto svg { width: 26px; height: 26px; }
+  #btnGrabar { background: rgba(255,255,255,.92); }
+  #btnGrabar i { display: block; width: 22px; height: 22px; border-radius: 11px; background: #D32F2F; transition: all .2s; }
+  #btnGrabar.grabando { background: #fff; }
+  #btnGrabar.grabando i { width: 18px; height: 18px; border-radius: 4px; }
+  #rec { position: fixed; z-index: 6; right: 72px; top: calc(50% + 33px); transform: translateY(-50%); display: none; white-space: nowrap;
+    padding: 5px 12px; border-radius: 14px; background: rgba(211,47,47,.92); color: #fff; font-size: 14px; font-weight: 800;
+    font-variant-numeric: tabular-nums; }
+  #rec.ver { display: block; }
+  #flash { position: fixed; inset: 0; z-index: 30; background: #fff; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  .icono.apagado { background: rgba(255,255,255,.5); color: #555; }
+
+  #intro { position: fixed; z-index: 10; inset: 0; display: flex; align-items: center; justify-content: center;
+    padding: 20px; background: rgba(13,27,36,.72); }
+  #intro.oculto { display: none; }
+  .tarjeta { width: 100%; max-width: 420px; padding: 18px; border-radius: 18px; background: var(--fondo); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .tarjeta h1 { margin: 0 0 4px; font-size: 20px; color: var(--azul); }
+  .info { margin: 6px 0 14px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.65);
+    font-size: 15px; line-height: 1.45; color: #111; }
+  .info.oculto { display: none; }
+  .tarjeta h2 { margin: 0 0 16px; font-size: 15px; line-height: 1.7; color: #222; font-weight: 600; }
+  .principal { width: 100%; height: 50px; border: 0; background: var(--azul); color: #fff; font-size: 16px; font-weight: 800;
+    border-radius: 12px; box-shadow: 0 2px 4px rgba(0,0,0,.25); }
+  .principal:active { opacity: .7; }
+  .principal:disabled { opacity: .5; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<canvas id="escena"></canvas>
+<canvas id="manos"></canvas>
+<div id="etiquetas"></div>
+
+<div id="barra">
+  <img id="logo" src="logo_illari_ar.png" alt="Illari OpenLab" onerror="this.remove()" />
+  <div id="titulo">Con tus manos</div>
+  <button class="icono" id="btnPanel" aria-label="Ocultar datos" title="Ocultar datos" aria-pressed="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 16c2-7 4-9 6-9s3 5 7 6"/></svg>
+  </button>
+  <button class="icono" id="btnCamara" aria-label="Cambiar cámara" title="Cambiar cámara">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-3l-2-3H9L7 7H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1z"/><path d="M9 13a3 3 0 0 1 5-2.2M15 13a3 3 0 0 1-5 2.2"/><path d="M14 9.5v1.5h-1.5M10 16.5V15h1.5"/></svg>
+  </button>
+  <button class="icono" id="btnReiniciar" aria-label="Reiniciar" title="Reiniciar">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>
+  </button>
+  <button class="icono" id="btnOrb" aria-label="Orbitales" title="Orbitales" style="display:none">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="7" rx="4" ry="5"/><ellipse cx="12" cy="17" rx="4" ry="5"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>
+  </button>
+  <button class="icono" id="btnAyuda" aria-label="Ayuda" title="Ayuda">?</button>
+</div>
+<div id="estado"></div>
+<div id="captura">
+  <button id="btnFoto" aria-label="Tomar foto" title="Tomar foto">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-3l-2-3H9L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
+  </button>
+  <button id="btnGrabar" aria-label="Grabar video" title="Grabar video"><i></i></button>
+</div>
+<div id="rec"></div>
+<div id="flash"></div>
+<div id="aviso"></div>
+
+<div id="panel">
+  <div id="datos"></div>
+  <canvas id="grafica" aria-label="Curva de energía del enlace"></canvas>
+</div>
+
+<div id="orbitales"><div id="orbChips"></div><div id="orbTexto"></div></div>
+
+<div id="reacPanel">
+  <div id="reacLeyenda"></div>
+  <div id="reacFila">
+    <button id="reacPlay" type="button" aria-label="Pausar">❚❚</button>
+    <div style="flex:1"><input id="reacBarra" type="range" min="0" max="1" step="0.001" value="0" aria-label="Avance de la reacción" />
+      <div class="extremos"><span>Reactivos</span><span>Productos</span></div></div>
+  </div>
+  <div id="reacReps"><button data-rep="cintas">Cintas</button><button data-rep="palitos">Palitos</button><button data-rep="superficie">Superficie</button></div>
+  <div id="reacPie"></div>
+</div>
+
+<div id="intro">
+  <div class="tarjeta">
+    <h1 id="introTitulo">Con tus manos</h1>
+    <p id="introInfo" class="info oculto"></p>
+    <h2 id="introSub">🤏 Pinza sobre un átomo: agárralo y estíralo.<br>✊ Puño y mueve la mano: gira la molécula.<br>☝️ Señala con el índice y mueve la mano: mueve la molécula.<br>✌️ Acerca o aleja la mano: zoom.</h2>
+    <button class="principal" id="btnEmpezar" disabled>Cargando…</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js",
+               "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { calcularEHT, indiceOrbital, valoresEnRejilla, ELEMENTOS_EHT } from './eht.js';
+
+// ============================================================ Configuración
+const MEDIAPIPE = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
+const params = new URLSearchParams(location.search);
+// &camara=0 → «Ver en 3D»: solo con el dedo, sin pedir la cámara ni cargar el detector de manos
+const SIN_CAMARA = params.get('camara') === '0';
+// ?reac=<id> → una reacción de reacciones.json (orbitales IBO animados) en lugar de una molécula
+const REAC = params.get('reac');
+// ?clase=1: dentro del «Modo clase» (clase.html): sin tarjeta de inicio ni botones de foto/video
+const CLASE = params.get('clase') === '1';
+// ?rigido=1: sin física (para cristales y redes: se giran y se mueven, pero no se deforman)
+const RIGIDO = params.get('rigido') === '1';
+if (CLASE) document.documentElement.classList.add('modo-clase');
+const VELOCIDAD_REACCION = 1 / 3; // la animación del .glb se ve a un tercio de su velocidad
+// ?bio=<id>&rep=cintas|palitos|superficie → una biomolécula del PDB (biomoleculas.json, scripts/biomoleculas.py)
+const BIO = params.get('bio');
+// ?mat=<id>&rep=celda|cristal|compacto → un cristal de la COD (materiales.json, scripts/materiales.py); usa el mismo modo que ?bio
+const MAT = params.get('mat');
+const MODELO_MANOS = params.get('modelo') ||
+  'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+
+// Aspecto de cada elemento (color CPK, radio en Å para dibujar, si la etiqueta va en blanco)
+const ELEMENTOS = {
+  H: { color: 0xF5F5F5, radio: 0.27 }, C: { color: 0x404040, radio: 0.36, clara: true },
+  N: { color: 0x3050F8, radio: 0.37, clara: true }, O: { color: 0xE53935, radio: 0.39, clara: true },
+  F: { color: 0x7CD13A, radio: 0.36 }, Cl: { color: 0x1FBF3F, radio: 0.45 }, Br: { color: 0xA62929, radio: 0.48, clara: true },
+  I: { color: 0x940094, radio: 0.52, clara: true }, S: { color: 0xF2C200, radio: 0.46 }, P: { color: 0xFF8000, radio: 0.45 },
+  B: { color: 0xFFB5B5, radio: 0.38 }, Si: { color: 0xF0C8A0, radio: 0.47 }, Na: { color: 0xAB5CF2, radio: 0.55, clara: true },
+  // metales y otros (colores CPK / Jmol)
+  Li: { color: 0xCC80FF, radio: 0.5, clara: true }, K: { color: 0x8F40D4, radio: 0.6, clara: true }, Cs: { color: 0x57178F, radio: 0.65, clara: true },
+  Mg: { color: 0x8AFF00, radio: 0.48 }, Ca: { color: 0x3DFF00, radio: 0.52 }, Al: { color: 0xBFA6A6, radio: 0.48 },
+  Ti: { color: 0xBFC2C7, radio: 0.48 }, Mn: { color: 0x9C7AC7, radio: 0.47, clara: true }, Fe: { color: 0xE06633, radio: 0.47, clara: true },
+  Co: { color: 0xF090A0, radio: 0.46 }, Ni: { color: 0x50D050, radio: 0.46 }, Cu: { color: 0xC88033, radio: 0.46, clara: true },
+  Zn: { color: 0x7D80B0, radio: 0.46, clara: true }, Se: { color: 0xFFA100, radio: 0.47 }, Zr: { color: 0x94E0E0, radio: 0.5 },
+  Ag: { color: 0xC0C0C0, radio: 0.5 }, Cd: { color: 0xFFD98F, radio: 0.5 }, Pt: { color: 0xD0D0E0, radio: 0.5 },
+  Au: { color: 0xFFD123, radio: 0.5 }, Pb: { color: 0x575961, radio: 0.52, clara: true },
+};
+const aspecto = (el) => ELEMENTOS[el] || { color: 0xFF1493, radio: 0.4, clara: true };
+
+// Energías de enlace promedio (kJ/mol). Clave: símbolos en orden alfabético + orden (1 simple, 2 doble, 3 triple)
+const ENERGIAS = {
+  'H-H1': 436, 'C-H1': 413, 'H-N1': 391, 'H-O1': 463, 'F-H1': 567, 'Cl-H1': 431, 'Br-H1': 366, 'H-I1': 299, 'H-S1': 339,
+  'H-P1': 322, 'H-Si1': 323, 'C-C1': 348, 'C-C2': 614, 'C-C3': 839, 'C-N1': 293, 'C-N2': 615, 'C-N3': 891,
+  'C-O1': 358, 'C-O2': 745, 'C-O3': 1072, 'C-F1': 485, 'C-Cl1': 339, 'Br-C1': 285, 'C-I1': 213, 'C-S1': 259, 'C-S2': 573,
+  'N-N1': 163, 'N-N2': 418, 'N-N3': 945, 'N-O1': 201, 'N-O2': 607, 'O-O1': 146, 'O-O2': 498, 'Cl-Cl1': 242,
+  'F-F1': 155, 'Br-Br1': 193, 'I-I1': 151, 'O-S2': 523, 'O-Si1': 452, 'O-P1': 335, 'O-P2': 544,
+  'Si-Si1': 226, 'C-Si1': 318, 'B-F1': 613, 'O-S1': 265,
+};
+const ALFA = { 1: 2.2, 2: 2.6, 3: 2.9 }; // Å⁻¹: forma de la curva de Morse según el orden del enlace
+const SIMBOLO_ORDEN = { 1: '–', 2: '=', 3: '≡' };
+
+// ============================================================ Utilidades
+const $ = (id) => document.getElementById(id);
+const num = (x, d = 2) => x.toFixed(d).replace('.', ',');
+let temporizadorAviso = 0;
+function avisar(texto, ms = 1600) {
+  const el = $('aviso');
+  el.textContent = texto;
+  el.classList.add('ver');
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => el.classList.remove('ver'), ms);
+}
+const estado = (t) => { const e = $('estado'); e.textContent = t; e.style.display = t ? '' : 'none'; };
+estado('');
+function fallo(titulo, texto) {
+  $('introTitulo').textContent = titulo;
+  $('introSub').textContent = texto;
+  $('btnEmpezar').remove();
+}
+
+// ============================================================ Lectura del archivo .sdf / .mol (formato V2000)
+function leerSDF(texto) {
+  const l = texto.replace(/\r/g, '').split('\n');
+  const conteo = l[3] || '';
+  if (/V3000/.test(conteo)) throw new Error('El archivo está en formato V3000; guárdalo como V2000 (SDF de PubChem).');
+  const na = parseInt(conteo.slice(0, 3)), nb = parseInt(conteo.slice(3, 6));
+  if (!(na > 0)) throw new Error('El archivo no parece un .sdf válido.');
+  const atomos = [], enlaces = [];
+  for (let i = 0; i < na; i++) {
+    const s = l[4 + i];
+    const el = s.slice(31, 34).trim();
+    atomos.push({ el: el.charAt(0).toUpperCase() + el.slice(1).toLowerCase(), x: +s.slice(0, 10), y: +s.slice(10, 20), z: +s.slice(20, 30) });
+  }
+  for (let i = 0; i < nb; i++) {
+    const s = l[4 + na + i];
+    const a = parseInt(s.slice(0, 3)) - 1, b = parseInt(s.slice(3, 6)) - 1, orden = parseInt(s.slice(6, 9));
+    enlaces.push({ a, b, orden: [1, 2, 3].includes(orden) ? orden : 1 });
+  }
+  return { nombre: (l[0] || '').trim(), atomos, enlaces };
+}
+
+// ============================================================ Escena 3D (cámara ortográfica: 1 unidad = 1 Å)
+const lienzo = $('escena');
+const render = new THREE.WebGLRenderer({ canvas: lienzo, alpha: true, antialias: true });
+render.setPixelRatio(Math.min(devicePixelRatio, 2));
+const escena = new THREE.Scene();
+const camara = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+camara.position.set(0, 0, 30);
+escena.add(new THREE.AmbientLight(0xffffff, 0.75));
+const luz = new THREE.DirectionalLight(0xffffff, 1.6);
+luz.position.set(-3, 5, 8);
+escena.add(luz);
+
+let W = 0, H = 0, pxPorA = 100, mitadW = 1, mitadH = 1, anchoVista = 5.2, zoom = 1;
+const ZOOM_MIN = 0.5, ZOOM_MAX = 2.5;
+function ajustarEscala() {
+  pxPorA = (Math.min(W, H) / anchoVista) * zoom;
+  mitadW = W / 2 / pxPorA; mitadH = H / 2 / pxPorA;
+  Object.assign(camara, { left: -mitadW, right: mitadW, top: mitadH, bottom: -mitadH });
+  camara.updateProjectionMatrix();
+}
+function medir() {
+  W = innerWidth; H = innerHeight;
+  render.setSize(W, H, false);
+  ajustarEscala();
+  const c = $('manos'); c.width = W * devicePixelRatio; c.height = H * devicePixelRatio;
+  const g = $('grafica'); g.width = g.clientWidth * devicePixelRatio; g.height = g.clientHeight * devicePixelRatio;
+}
+const aMundo = (x, y) => ({ x: (x - W / 2) / pxPorA, y: -(y - H / 2) / pxPorA });
+const aPantalla = (p) => ({ x: W / 2 + p.x * pxPorA, y: H / 2 - p.y * pxPorA });
+
+let zona = { xMin: -1, xMax: 1, yMin: -1, yMax: 1 };
+// borde inferior libre: el panel que esté a la vista (reacción, orbitales o datos); si no hay, el borde de la pantalla
+function abajoLibre() {
+  const panel = $('panel'), orb = $('orbitales'), rp = $('reacPanel');
+  return rp.classList.contains('ver') ? rp.getBoundingClientRect().top : orb.classList.contains('ver') ? orb.getBoundingClientRect().top : panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
+}
+function calcularZona() {
+  zona = { xMin: -mitadW, xMax: mitadW, yMin: aMundo(0, abajoLibre()).y, yMax: aMundo(0, $('barra').getBoundingClientRect().bottom).y };
+}
+const centroLibre = () => aMundo(W / 2, ($('barra').getBoundingClientRect().bottom + 30 + abajoLibre()) / 2);
+
+// ============================================================ Molécula
+let atomos = [], enlaces = [], angulos = [], original = null;
+let ancla = 0;     // único átomo fijo (salvo que lo agarren): el de más enlaces, el más cercano al centro
+let reposo = [];   // forma de la molécula en reposo (gira y se traslada junto con ella)
+const morse = (e, r) => e.De * (1 - Math.exp(-e.alfa * (r - e.re))) ** 2;
+const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const largo = (v) => Math.hypot(v.x, v.y, v.z);
+const dist = (i, j) => largo(sub(atomos[j].p, atomos[i].p));
+const vecinos = (i) => enlaces.filter((e) => !e.roto && (e.a === i || e.b === i)).map((e) => (e.a === i ? e.b : e.a));
+
+function prepararMolecula(datos) {
+  original = datos;
+  // grado de cada átomo (para nombrar enlaces y saber cuál es el átomo central)
+  const grado = datos.atomos.map((_, i) => datos.enlaces.filter((e) => e.a === i || e.b === i).length);
+  atomos = datos.atomos.map((a, i) => ({ el: a.el, ...aspecto(a.el), esH: a.el === 'H', grado: grado[i],
+    p: { x: a.x, y: a.y, z: a.z }, v: { x: 0, y: 0, z: 0 }, agarrado: null }));
+  enlaces = datos.enlaces.map((e) => {
+    const A = datos.atomos[e.a], B = datos.atomos[e.b];
+    const par = [A.el, B.el].sort();
+    let De = ENERGIAS[`${par[0]}-${par[1]}${e.orden}`];
+    const aprox = De === undefined;
+    if (aprox) De = 350;
+    // C=O del CO₂ (carbono con dos dobles enlaces a oxígeno): 799 kJ/mol
+    if (par[0] === 'C' && par[1] === 'O' && e.orden === 2) {
+      const c = A.el === 'C' ? e.a : e.b;
+      if (datos.enlaces.filter((x) => x.orden === 2 && (x.a === c || x.b === c) && datos.atomos[x.a === c ? x.b : x.a].el === 'O').length === 2) De = 799;
+    }
+    // nombre: primero el átomo que no es H (o el de más enlaces)
+    const primero = A.el === 'H' && B.el !== 'H' ? B : B.el === 'H' && A.el !== 'H' ? A : grado[e.a] >= grado[e.b] ? A : B;
+    const segundo = primero === A ? B : A;
+    const re = Math.hypot(A.x - B.x, A.y - B.y, A.z - B.z);
+    return { ...e, re, De, aprox, alfa: ALFA[e.orden], roto: false, nombre: `${primero.el}${SIMBOLO_ORDEN[e.orden]}${segundo.el}` };
+  });
+  // ángulos: cada par de vecinos de un mismo átomo, con el ángulo de la geometría original
+  angulos = [];
+  datos.atomos.forEach((_, c) => {
+    const vs = datos.enlaces.filter((e) => e.a === c || e.b === c).map((e) => (e.a === c ? e.b : e.a));
+    for (let i = 0; i < vs.length; i++) for (let j = i + 1; j < vs.length; j++) {
+      const u = sub(datos.atomos[vs[i]], datos.atomos[c]), w = sub(datos.atomos[vs[j]], datos.atomos[c]);
+      const cos0 = (u.x * w.x + u.y * w.y + u.z * w.z) / (largo(u) * largo(w));
+      angulos.push({ c, i: vs[i], j: vs[j], cos0, lineal: cos0 < -0.985 });
+    }
+  });
+  // átomo ancla
+  const cen0 = centroide(atomos.map((_, i) => i));
+  const maxG = Math.max(...grado);
+  ancla = atomos.map((a, i) => i).filter((i) => grado[i] === maxG)
+    .sort((i, j) => largo(sub(atomos[i].p, cen0)) - largo(sub(atomos[j].p, cen0)))[0] ?? 0;
+  // tamaño de la vista según el tamaño de la molécula (con espacio para estirar)
+  const cen = centroide(atomos.map((_, i) => i));
+  const R = Math.max(0.5, ...atomos.map((a) => largo(sub(a.p, cen)) + a.radio));
+  anchoVista = datos.reaccion ? Math.max(4.5, 2 * (datos.reaccion.radio || R) + 1.2) : Math.max(5.2, 2 * R + 3.2);
+  crearMallas();
+}
+
+function centroide(ids) {
+  const s = { x: 0, y: 0, z: 0 };
+  ids.forEach((i) => { s.x += atomos[i].p.x; s.y += atomos[i].p.y; s.z += atomos[i].p.z; });
+  const n = ids.length || 1;
+  return { x: s.x / n, y: s.y / n, z: s.z / n };
+}
+
+function reiniciar() {
+  const d = original;
+  atomos.forEach((a, i) => { a.p = { x: d.atomos[i].x, y: d.atomos[i].y, z: d.atomos[i].z }; a.v = { x: 0, y: 0, z: 0 }; a.agarrado = null; });
+  enlaces.forEach((e) => (e.roto = false));
+  agarres.clear();
+  foco = null;
+  zoom = 1; ajustarEscala(); calcularZona();
+  // orientación inicial: si la molécula no es plana, se inclina un poco para que se vea en 3D
+  const cen = centroide(atomos.map((_, i) => i));
+  atomos.forEach((a) => { a.p = sub(a.p, cen); });
+  const plana = atomos.every((a) => Math.abs(a.p.z) < 0.05);
+  if (!plana && !reac) girar(0.35, -0.45, { x: 0, y: 0, z: 0 });
+  const c = centroLibre();
+  atomos.forEach((a) => { a.p.x += c.x; a.p.y += c.y; });
+  reposo = atomos.map((a) => ({ ...a.p }));
+  ultimaInteraccion = -1e9;
+}
+
+// Zoom: la molécula crece o se achica sin moverse de su lugar en la pantalla
+function aplicarZoom(z) {
+  z = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+  if (Math.abs(z - zoom) < 1e-4 || !atomos.length) return;
+  const cen = centroide(componente(ancla)), s = aPantalla(cen);
+  zoom = z;
+  ajustarEscala();
+  calcularZona();
+  const n = aMundo(s.x, s.y), dx = n.x - cen.x, dy = n.y - cen.y;
+  atomos.forEach((a) => { a.p.x += dx; a.p.y += dy; });
+  reposo.forEach((r) => { r.x += dx; r.y += dy; });
+  ultimaInteraccion = performance.now();
+}
+
+// Mover toda la molécula (píxeles de pantalla); su centro no sale de la zona libre
+function desplazar(dxPx, dyPx) {
+  if (!atomos.length || (!dxPx && !dyPx)) return;
+  const cen = centroide(componente(ancla)), m = 0.3;
+  let dx = dxPx / pxPorA, dy = -dyPx / pxPorA;
+  dx = Math.max(zona.xMin + m - cen.x, Math.min(zona.xMax - m - cen.x, dx));
+  dy = Math.max(zona.yMin + m - cen.y, Math.min(zona.yMax - m - cen.y, dy));
+  atomos.forEach((a) => { a.p.x += dx; a.p.y += dy; });
+  reposo.forEach((r) => { r.x += dx; r.y += dy; });
+  ultimaInteraccion = performance.now();
+}
+
+// Giro rígido de todas las posiciones alrededor de un punto (ángulos en radianes: ax alrededor de X, ay alrededor de Y)
+function girar(ax, ay, centro = centroide(atomos.map((_, i) => i))) {
+  const cx = Math.cos(ax), sx = Math.sin(ax), cy = Math.cos(ay), sy = Math.sin(ay);
+  const rot = (v) => {
+    let { x, y, z } = v;
+    [x, z] = [x * cy + z * sy, -x * sy + z * cy];
+    [y, z] = [y * cx - z * sx, y * sx + z * cx];
+    return { x, y, z };
+  };
+  atomos.forEach((a) => {
+    const q = rot(sub(a.p, centro));
+    a.p = { x: q.x + centro.x, y: q.y + centro.y, z: q.z + centro.z };
+    a.v = rot(a.v);
+  });
+  reposo = reposo.map((r) => { const q = rot(sub(r, centro)); return { x: q.x + centro.x, y: q.y + centro.y, z: q.z + centro.z }; });
+}
+
+// ============================================================ Física
+// Solo el átomo ancla queda quieto (salvo que lo agarres: entonces mueve toda la molécula).
+// Los demás sienten los enlaces, los ángulos y una "memoria de forma" suave que los devuelve a su lugar al soltarlos.
+// Los pedazos que se separan (enlace roto) quedan libres.
+const K_ENLACE = 25, K_ANGULO = 8, K_FORMA = 3, AMORTIGUAR = 5;
+function paso(dt) {
+  const f = atomos.map(() => ({ x: 0, y: 0, z: 0 }));
+  const suma = (i, v, k) => { f[i].x += v.x * k; f[i].y += v.y * k; f[i].z += v.z * k; };
+  for (const e of enlaces) {
+    if (e.roto) continue;
+    const d = sub(atomos[e.b].p, atomos[e.a].p), r = largo(d) || 1e-6;
+    const ex = Math.exp(-e.alfa * (r - e.re));
+    const F = K_ENLACE * (e.De * e.alfa) / (463 * 2.2) * 2 * (1 - ex) * ex;
+    suma(e.a, d, F / r); suma(e.b, d, -F / r);
+  }
+  for (const g of angulos) {
+    if (!enlaceActivo(g.c, g.i) || !enlaceActivo(g.c, g.j)) continue;
+    const u = sub(atomos[g.i].p, atomos[g.c].p), w = sub(atomos[g.j].p, atomos[g.c].p);
+    const ru = largo(u) || 1e-6, rw = largo(w) || 1e-6;
+    const U = { x: u.x / ru, y: u.y / ru, z: u.z / ru }, Wv = { x: w.x / rw, y: w.y / rw, z: w.z / rw };
+    const c = U.x * Wv.x + U.y * Wv.y + U.z * Wv.z;
+    // lineal: E = k(1 + cosθ); en otro caso: E = k'(cosθ − cosθ₀)² (equivalente a un resorte de ángulo)
+    const k = g.lineal ? K_ANGULO : (2 * K_ANGULO / (2 * (1 - g.cos0 * g.cos0))) * (c - g.cos0);
+    const dI = { x: (Wv.x - c * U.x) / ru, y: (Wv.y - c * U.y) / ru, z: (Wv.z - c * U.z) / ru };
+    const dJ = { x: (U.x - c * Wv.x) / rw, y: (U.y - c * Wv.y) / rw, z: (U.z - c * Wv.z) / rw };
+    suma(g.i, dI, -k); suma(g.j, dJ, -k); suma(g.c, dI, k); suma(g.c, dJ, k);
+  }
+  // repulsión suave entre átomos que no están enlazados ni comparten un ángulo
+  for (let i = 0; i < atomos.length; i++) for (let j = i + 1; j < atomos.length; j++) {
+    if (enlaceActivo(i, j) || angulos.some((g) => ((g.i === i && g.j === j) || (g.i === j && g.j === i)) && enlaceActivo(g.c, i) && enlaceActivo(g.c, j))) continue;
+    const d = sub(atomos[j].p, atomos[i].p), r = largo(d) || 1e-6, min = 1.1;
+    if (r < min) { suma(i, d, -30 * (min - r) / r); suma(j, d, 30 * (min - r) / r); }
+  }
+  const unidos = new Set(componente(ancla));
+  atomos.forEach((a, i) => {
+    if (unidos.has(i) && reposo[i]) suma(i, sub(reposo[i], a.p), K_FORMA);
+  });
+  atomos.forEach((a, i) => {
+    if (a.agarrado || (i === ancla && !a.agarrado)) { a.v = { x: 0, y: 0, z: 0 }; return; }
+    const masa = a.esH ? 1 : 3;
+    const am = Math.exp(-AMORTIGUAR * dt);
+    a.v.x = (a.v.x + (f[i].x / masa) * dt) * am; a.v.y = (a.v.y + (f[i].y / masa) * dt) * am; a.v.z = (a.v.z + (f[i].z / masa) * dt) * am;
+    a.p.x += a.v.x * dt; a.p.y += a.v.y * dt; a.p.z += a.v.z * dt;
+    const q = limitar(a, a.p);
+    if (q.x !== a.p.x) { a.p.x = q.x; a.v.x *= -0.4; }
+    if (q.y !== a.p.y) { a.p.y = q.y; a.v.y *= -0.4; }
+    a.p.z = Math.max(-4, Math.min(4, a.p.z));
+  });
+  for (const e of enlaces) {
+    const r = dist(e.a, e.b);
+    if (!e.roto && r > e.re + 3.33 / e.alfa) { e.roto = true; avisar(`Enlace ${e.nombre} roto`); }
+    else if (e.roto && r < e.re * 1.3) { e.roto = false; avisar(`Enlace ${e.nombre} formado`); }
+  }
+}
+const enlaceActivo = (i, j) => enlaces.some((e) => !e.roto && ((e.a === i && e.b === j) || (e.a === j && e.b === i)));
+const limitar = (a, p) => ({
+  x: Math.max(zona.xMin + a.radio, Math.min(zona.xMax - a.radio, p.x)),
+  y: Math.max(zona.yMin + a.radio, Math.min(zona.yMax - a.radio, p.y)),
+  z: p.z,
+});
+// átomos unidos (por enlaces intactos) al átomo i
+function componente(i) {
+  const vis = new Set([i]), cola = [i];
+  while (cola.length) for (const v of vecinos(cola.pop())) if (!vis.has(v)) { vis.add(v); cola.push(v); }
+  return [...vis];
+}
+const esCentral = (i) => i === ancla && atomos[i].grado > 1;
+
+// ============================================================ Dibujo
+let esferas = [], barras = [], etiquetas = [];
+function crearMallas() {
+  esferas.forEach((m) => escena.remove(m)); barras.forEach((g) => g.forEach((m) => escena.remove(m)));
+  $('etiquetas').innerHTML = '';
+  esferas = atomos.map((a) => {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(a.radio, 40, 28),
+      new THREE.MeshStandardMaterial({ color: a.color, roughness: 0.35, metalness: 0.05 }));
+    escena.add(m);
+    return m;
+  });
+  barras = enlaces.map((e) => Array.from({ length: e.orden }, () => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 1, 18), new THREE.MeshStandardMaterial({ color: 0x9e9e9e, roughness: 0.5 }));
+    escena.add(m);
+    return m;
+  }));
+  etiquetas = atomos.map((a) => {
+    const d = document.createElement('div');
+    d.className = 'etiqueta' + (a.clara ? ' clara' : '');
+    d.textContent = a.el;
+    $('etiquetas').appendChild(d);
+    return d;
+  });
+}
+const gris = new THREE.Color(0x9e9e9e), amarillo = new THREE.Color(0xF5B400), rojo = new THREE.Color(0xD32F2F);
+const EJE_Y = new THREE.Vector3(0, 1, 0);
+function dibujarMolecula() {
+  atomos.forEach((a, i) => {
+    esferas[i].position.set(a.p.x, a.p.y, a.p.z);
+    esferas[i].scale.setScalar(a.agarrado ? 1.12 : 1);
+    const s = aPantalla(a.p);
+    etiquetas[i].style.left = s.x + 'px'; etiquetas[i].style.top = s.y + 'px';
+    etiquetas[i].style.zIndex = String(Math.round(a.p.z * 100) + 1000);
+    // la etiqueta se oculta si el átomo queda detrás de otro
+    etiquetas[i].style.opacity = atomos.some((b, j) => j !== i && b.p.z > a.p.z + 0.15 && Math.hypot(b.p.x - a.p.x, b.p.y - a.p.y) < b.radio) ? '0' : '1';
+  });
+  enlaces.forEach((e, k) => {
+    const grupo = barras[k];
+    grupo.forEach((m) => (m.visible = !e.roto));
+    if (e.roto) return;
+    const A = atomos[e.a].p, B = atomos[e.b].p;
+    const d = new THREE.Vector3(B.x - A.x, B.y - A.y, B.z - A.z), r = d.length();
+    const dir = d.clone().normalize();
+    // las barras de un enlace doble/triple se separan de lado (perpendicular al enlace y a la vista)
+    let lado = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 0, 1));
+    if (lado.lengthSq() < 1e-4) lado = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(1, 0, 0));
+    lado.normalize();
+    const frac = Math.min(1, morse(e, r) / e.De);
+    const color = frac < 0.5 ? gris.clone().lerp(amarillo, frac * 2) : amarillo.clone().lerp(rojo, (frac - 0.5) * 2);
+    const grosor = (e.orden === 1 ? 0.1 : e.orden === 2 ? 0.065 : 0.05) * (1 - 0.55 * frac);
+    const sep = 0.15;
+    grupo.forEach((m, n) => {
+      const off = (n - (e.orden - 1) / 2) * sep;
+      m.position.set((A.x + B.x) / 2 + lado.x * off, (A.y + B.y) / 2 + lado.y * off, (A.z + B.z) / 2 + lado.z * off);
+      m.quaternion.setFromUnitVectors(EJE_Y, dir);
+      m.scale.set(grosor, r, grosor);
+      m.material.color.copy(color);
+    });
+  });
+  if (orbitalActivo) seguirOrbital();
+  render.render(escena, camara);
+}
+
+// ============================================================ Orbitales (calculados al publicar; ver scripts/orbitales.py)
+// El .glb del orbital trae la molécula centrada y las superficies; aquí solo se usan las superficies,
+// y se mueven con la molécula (rotación + traslación que mejor lleva la geometría original a la actual).
+let orbData = null, orbitalActivo = null, grupoOrb = null, refCentrada = null, qOrb = [1, 0, 0, 0];
+const cacheOrb = new Map();
+async function cargadorGLB() {
+  const [{ GLTFLoader }, { DRACOLoader }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/loaders/DRACOLoader.js')]);
+  const draco = new DRACOLoader().setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.6/');
+  return new GLTFLoader().setDRACOLoader(draco);
+}
+let cargador = null;
+async function superficies(m) {
+  if (cacheOrb.has(m.nombre)) return cacheOrb.get(m.nombre);
+  cargador = cargador || await cargadorGLB();
+  const gltf = await cargador.loadAsync(m.archivo);
+  const g = new THREE.Group();
+  gltf.scene.updateMatrixWorld(true);
+  gltf.scene.traverse((o) => {
+    if (o.isMesh && /orbital_(pos|neg)/.test(o.name + ' ' + (o.parent?.name || ''))) {
+      const malla = o.clone();
+      malla.applyMatrix4(o.matrixWorld);
+      malla.material = o.material.clone();
+      Object.assign(malla.material, { transparent: true, depthWrite: false, side: THREE.DoubleSide });
+      malla.renderOrder = 2;
+      g.add(malla);
+    }
+  });
+  g.matrixAutoUpdate = false;
+  cacheOrb.set(m.nombre, g);
+  return g;
+}
+// Cuaternión (Horn) que gira la geometría original hacia la actual: iteración de potencia sobre la matriz 4×4
+function ajusteRigido() {
+  const n = atomos.length, c = centroide(atomos.map((_, i) => i));
+  const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < n; i++) {
+    const a = refCentrada[i], b = sub(atomos[i].p, c);
+    const A = [a.x, a.y, a.z], B = [b.x, b.y, b.z];
+    for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++) S[u][v] += A[u] * B[v];
+  }
+  const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = S;
+  const N = [[xx + yy + zz, yz - zy, zx - xz, xy - yx], [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+             [zx - xz, xy + yx, -xx + yy - zz, yz + zy], [xy - yx, zx + xz, yz + zy, -xx - yy + zz]];
+  const k = Math.abs(xx) + Math.abs(yy) + Math.abs(zz) + Math.abs(xy) + Math.abs(xz) + Math.abs(yx) + Math.abs(yz) + Math.abs(zx) + Math.abs(zy) + 1e-9;
+  let q = qOrb;
+  for (let it = 0; it < 40; it++) {
+    const t = N.map((fila, i) => fila.reduce((s, v, j) => s + v * q[j], 0) + k * q[i]);
+    const l = Math.hypot(...t) || 1;
+    q = t.map((v) => v / l);
+  }
+  qOrb = q;
+  return { q: new THREE.Quaternion(q[1], q[2], q[3], q[0]), c };
+}
+function seguirOrbital() {
+  if (!grupoOrb || !refCentrada) return;
+  const { q, c } = ajusteRigido();
+  grupoOrb.matrix.compose(new THREE.Vector3(c.x, c.y, c.z), q, new THREE.Vector3(1, 1, 1));
+  grupoOrb.matrixWorldNeedsUpdate = true;
+}
+async function mostrarOrbital(nombre) {
+  const m = nombre && orbData.modelos.find((x) => x.nombre === nombre);
+  if (grupoOrb) escena.remove(grupoOrb);
+  grupoOrb = null;
+  orbitalActivo = m ? m.nombre : null;
+  $('orbChips').querySelectorAll('button').forEach((b) => b.classList.toggle('activo', (b.dataset.n || null) === orbitalActivo));
+  const t = $('orbTexto');
+  t.textContent = '';
+  const linea = (b, x) => { const d = document.createElement('div'); if (b) { const e = document.createElement('b'); e.textContent = b; d.append(e, ' '); } d.append(x); t.appendChild(d); };
+  if (!m) {
+    ehtActual = null;
+    linea('', orbData.tipo === 'eht' ? 'Molécula: puedes agarrar y estirar enlaces. Al elegir un orbital se calcula con la forma que tenga la molécula en ese momento.'
+      : 'Molécula: puedes agarrar y estirar enlaces. Elige un orbital para verlo.');
+    return;
+  }
+  // al ver un orbital la molécula vuelve a su forma (el orbital es de esa geometría) y queda rígida
+  if (orbData.tipo !== 'eht' && enlaces.some((e) => e.roto)) reiniciar();
+  agarres.forEach((g, id) => g.tipo === 'atomo' && soltar(id));
+  let g;
+  if (orbData.tipo === 'eht') {
+    // Hückel extendido en el celular, con la geometría que tiene ahora la molécula
+    try {
+      g = orbitalEHT(m.nombre);
+      if (!g) { linea('', `${m.nombre} no existe en esta molécula.`); orbitalActivo = null; return; }
+    } catch (e) { console.warn(e); linea('', e.message); orbitalActivo = null; return; }
+    const { E, homo, impar } = ehtActual.res, k = indiceOrbital(ehtActual.res, m.nombre);
+    const deg = E.map((x, j) => j).filter((j) => j !== k && Math.abs(E[j] - E[k]) < 0.02).map((j) => nombreOrbital(j, homo));
+    linea(m.nombre + ':', `${E[k].toFixed(2)} eV${deg.length ? ' (= ' + deg.join(', ') + ')' : ''} · ${k < homo || (k === homo && !impar) ? 'ocupado' : k === homo ? 'un electrón' : 'vacío'}`);
+  } else {
+    linea(m.nombre + ':', `${m.eV.toFixed(2)} eV${m.degenerado ? ' (= ' + m.degenerado.join(', ') + ')' : ''} · ${m.ocupado ? 'ocupado' : 'vacío'}`);
+  }
+  linea('', 'Rojo y azul: signo de la función de onda (no es carga). Gira, mueve y acerca con las manos; los enlaces quedan fijos.');
+  try {
+    if (!g) g = await superficies(m);
+    if (orbitalActivo !== m.nombre) return; // se eligió otro mientras cargaba
+    grupoOrb = g;
+    escena.add(g);
+    seguirOrbital();
+  } catch (e) {
+    console.warn(e);
+    avisar('No se pudo cargar el orbital. Revisa tu conexión.', 2600);
+  }
+}
+// ---- Hückel extendido (eht.js): para las moléculas que no traen orbitales calculados al publicar
+let ehtActual = null, MarchingCubes = null;
+const nombreOrbital = (k, homo) => (k <= homo ? (k === homo ? 'HOMO' : `HOMO-${homo - k}`) : k === homo + 1 ? 'LUMO' : `LUMO+${k - homo - 1}`);
+const puedeEHT = (datos) => datos.atomos.length <= 80 && datos.atomos.every((a) => ELEMENTOS_EHT.includes(a.el));
+function orbitalEHT(nombre) {
+  if (!ehtActual) {
+    // geometría de este momento, centrada; el orbital la acompaña mientras la molécula gira o se mueve
+    const c = centroide(atomos.map((_, i) => i));
+    const ref = atomos.map((a) => sub(a.p, c));
+    ehtActual = { res: calcularEHT(ref.map((p, i) => ({ el: atomos[i].el, ...p }))), ref, mallas: new Map() };
+    refCentrada = ref;
+    qOrb = [1, 0, 0, 0];
+  }
+  if (ehtActual.mallas.has(nombre)) return ehtActual.mallas.get(nombre);
+  const k = indiceOrbital(ehtActual.res, nombre);
+  if (k < 0 || k >= ehtActual.res.E.length) return null;
+  // caja cúbica alrededor de la molécula
+  const ref = ehtActual.ref, margen = 3.2;
+  const lo = ['x', 'y', 'z'].map((e) => Math.min(...ref.map((p) => p[e])) - margen);
+  const hi = ['x', 'y', 'z'].map((e) => Math.max(...ref.map((p) => p[e])) + margen);
+  const lado = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const min = lo.map((v, i) => v - (lado - (hi[i] - lo[i])) / 2);
+  const N = ref.length > 30 ? 40 : 48;
+  const campo = valoresEnRejilla(ehtActual.res, k, { min, lado, N });
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = false;
+  const h = lado / (N - 1), esc = h * N / 2;
+  for (const [signo, color] of [[1, 0xE53935], [-1, 0x1E63D6]]) {
+    const mat = new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide, roughness: 0.45 });
+    const mc = new MarchingCubes(N, mat, false, false, 60000);
+    for (let i = 0; i < campo.length; i++) mc.field[i] = signo * campo[i];
+    mc.isolation = 0.05;
+    mc.update();
+    mc.scale.setScalar(esc);
+    mc.position.set(min[0] + esc, min[1] + esc, min[2] + esc);
+    mc.renderOrder = 2;
+    g.add(mc);
+  }
+  ehtActual.mallas.set(nombre, g);
+  return g;
+}
+async function prepararEHT() {
+  ({ MarchingCubes } = await import('three/addons/objects/MarchingCubes.js'));
+  prepararOrbitales({ tipo: 'eht', metodo: 'Hückel extendido (cualitativo) // geometría actual',
+    modelos: ['HOMO-1', 'HOMO', 'LUMO', 'LUMO+1'].map((nombre) => ({ nombre })) }, false);
+}
+
+function prepararOrbitales(datos, ver = true) {
+  orbData = datos;
+  // referencia: la geometría del .sdf centrada (igual que el .glb del orbital)
+  const o = original.atomos, n = o.length;
+  const m = o.reduce((s, a) => ({ x: s.x + a.x / n, y: s.y + a.y / n, z: s.z + a.z / n }), { x: 0, y: 0, z: 0 });
+  refCentrada = o.map((a) => ({ x: a.x - m.x, y: a.y - m.y, z: a.z - m.z }));
+  const chips = $('orbChips');
+  const boton = (texto, n) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = texto;
+    if (n) b.dataset.n = n;
+    b.onclick = () => { mostrarOrbital(n || null); ultimaInteraccion = performance.now(); };
+    chips.appendChild(b);
+  };
+  boton('Molécula', null);
+  datos.modelos.forEach((x) => boton(x.nombre, x.nombre));
+  const pie = document.createElement('div');
+  pie.style.cssText = 'font-size:10.5px;color:#555';
+  pie.textContent = datos.metodo;
+  $('orbitales').appendChild(pie);
+  if (ver) verOrbitales(true);
+}
+// panel de orbitales ↔ panel de enlaces (el de enlaces se oculta sin guardar la preferencia)
+function verOrbitales(si) {
+  $('orbitales').classList.toggle('ver', si);
+  $('btnOrb').classList.toggle('apagado', !si);
+  if (si) { $('panel').classList.add('oculto'); $('btnPanel').style.display = 'none'; }
+  else {
+    mostrarOrbital(null);
+    $('btnPanel').style.display = '';
+    let ver = true;
+    try { ver = localStorage.getItem('illari:manos:panel') !== '0'; } catch { /* sin almacenamiento */ }
+    $('panel').classList.toggle('oculto', !ver);
+  }
+  calcularZona();
+}
+$('btnOrb').onclick = () => verOrbitales(!$('orbitales').classList.contains('ver'));
+
+// ============================================================ Reacciones (scripts/reaccion_ibo.py)
+// El .glb trae un cuadro por paso de la reacción y una animación que muestra uno a la vez. Aquí se dibuja ese .glb
+// (no las esferas propias) y sigue a los átomos del primer cuadro, que son los que giran, se mueven y hacen zoom.
+let reac = null, mezclador = null, accion = null, reacPausa = false, reacIda = 1;
+async function prepararReaccion(r) {
+  orbitalActivo = 'reaccion';            // así la pinza no agarra átomos: la reacción es rígida
+  document.body.classList.add('reac');
+  esferas.forEach((m) => (m.visible = false));
+  barras.forEach((g) => g.forEach((m) => (m.visible = false)));
+  $('panel').classList.add('oculto'); $('btnPanel').style.display = 'none';
+  const ley = $('reacLeyenda');
+  const items = r.bio ? (r.leyenda || []).slice(0, 6).map((o) => [o.color, o.texto]) : r.orbitales.map((o) => [o.color, `${o.inicio} → ${o.fin}`]);
+  items.forEach(([color, texto]) => {
+    const d = document.createElement('div'); d.className = 'rItem';
+    const p = document.createElement('span'); p.className = 'rPunto'; p.style.background = color;
+    d.append(p, texto);
+    ley.appendChild(d);
+  });
+  if (r.bio) {
+    document.body.classList.add('bio');
+    if (r.mat) {
+      $('reacReps').innerHTML = '<button data-rep="celda">Celda</button><button data-rep="cristal">Cristal</button><button data-rep="compacto">Esferas</button>';
+      $('reacPie').textContent = `COD ${r.codigo} · ${r.formula || ''}${r.sistema ? ' · ' + r.sistema.toLowerCase() : ''}${r.grupo_espacial ? ' · grupo ' + r.grupo_espacial : ''} · datos: Crystallography Open Database (crystallography.net)`;
+    } else
+    $('reacPie').textContent = `Estructura PDB ${r.codigo} · datos: RCSB PDB (rcsb.org)${r.ligandos?.length ? ' · en palitos: ' + r.ligandos.slice(0, 4).join(', ') : ''}`;
+    document.querySelectorAll('#reacReps button').forEach((b) => {
+      b.disabled = !r.reps[b.dataset.rep];
+      b.classList.toggle('on', b.dataset.rep === r.rep);
+      b.onclick = () => {
+        if (b.disabled || b.dataset.rep === r.rep) return;
+        r.rep = b.dataset.rep;
+        document.querySelectorAll('#reacReps button').forEach((x) => x.classList.toggle('on', x === b));
+        cargarRigido(r.reps[r.rep].archivo, mRigido).catch(() => avisar('No se pudo cargar. Revisa tu conexión.', 2600));
+      };
+    });
+  } else $('reacPie').textContent = 'Orbitales localizados (IBO) · ' + r.metodo + ' · solo ilustrativo';
+  $('reacPanel').classList.add('ver');
+  calcularZona();
+  // que toda la reacción (todos sus cuadros) quepa entre la barra y el panel
+  const libre = abajoLibre() - $('barra').getBoundingClientRect().bottom - 30;
+  anchoVista = Math.max(4.5, 2 * (r.radio || 2) + 1.2) * Math.min(W, H) / Math.max(120, Math.min(W, libre));
+  reiniciar();
+  // referencia: átomos del primer cuadro centrados (los del .glb, sin centrar, quedan desplazados en −m)
+  const o = original.atomos, n = o.length;
+  const m = o.reduce((s, a) => ({ x: s.x + a.x / n, y: s.y + a.y / n, z: s.z + a.z / n }), { x: 0, y: 0, z: 0 });
+  refCentrada = o.map((a) => ({ x: a.x - m.x, y: a.y - m.y, z: a.z - m.z }));
+  qOrb = [1, 0, 0, 0];
+  mRigido = m;
+  estado(r.mat ? 'Cargando el cristal…' : r.bio ? 'Cargando la biomolécula…' : 'Cargando la reacción…');
+  try {
+    const gltf = await cargarRigido(r.bio ? r.reps[r.rep].archivo : r.archivo, m);
+    const dentro = gltf.scene;
+    const clip = gltf.animations.find((a) => a.name === 'reaccion') || gltf.animations[0];
+    if (clip) {
+      mezclador = new THREE.AnimationMixer(dentro);
+      mezclador.timeScale = VELOCIDAD_REACCION;
+      accion = mezclador.clipAction(clip);
+      accion.play();
+      reacIda = clip.duration / 2 + 0.06; // ida y vuelta: la barra muestra solo la ida
+      // ?pausa=1 (Modo clase): espera en los reactivos hasta que el docente revele
+      if (params.get('pausa') === '1') { pausarReaccion(true); accion.time = 0; mezclador.update(0); }
+    }
+    estado('');
+  } catch (e) {
+    console.warn(e);
+    estado('');
+    avisar(r.mat ? 'No se pudo cargar el cristal. Revisa tu conexión.' : r.bio ? 'No se pudo cargar la biomolécula. Revisa tu conexión.' : 'No se pudo cargar la reacción. Revisa tu conexión.', 2600);
+  }
+}
+// Carga un .glb rígido (reacción o biomolécula) que sigue a los puntos de referencia; reemplaza al anterior
+let mRigido = { x: 0, y: 0, z: 0 }, ambienteListo = false;
+async function cargarRigido(archivo, m) {
+  cargador = cargador || await cargadorGLB();
+  const [gltf, { RoomEnvironment }] = await Promise.all([cargador.loadAsync(archivo), import('three/addons/environments/RoomEnvironment.js')]);
+  if (!ambienteListo) {
+    // luz de ambiente tipo estudio (como el visor 3D), para que los colores se vean vivos
+    const pmrem = new THREE.PMREMGenerator(render);
+    escena.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    escena.environmentIntensity = 0.9;
+    ambienteListo = true;
+  }
+  if (grupoOrb) {
+    escena.remove(grupoOrb);
+    grupoOrb.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); });
+  }
+  const dentro = gltf.scene;
+  dentro.position.set(-m.x, -m.y, -m.z);
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = false;
+  g.add(dentro);
+  grupoOrb = g;
+  escena.add(g);
+  seguirOrbital();
+  estado('');
+  return gltf;
+}
+function pausarReaccion(si) {
+  reacPausa = si;
+  const b = $('reacPlay');
+  b.textContent = si ? '▶' : '❚❚';
+  b.setAttribute('aria-label', si ? 'Reproducir' : 'Pausar');
+}
+$('reacPlay').onclick = () => pausarReaccion(!reacPausa);
+$('reacBarra').addEventListener('input', () => {
+  if (!accion) return;
+  pausarReaccion(true);
+  accion.time = Number($('reacBarra').value) * reacIda;
+  mezclador.update(0);
+  ultimaInteraccion = performance.now();
+});
+function avanzarReaccion(dt) {
+  if (!mezclador) return;
+  if (!reacPausa) {
+    mezclador.update(dt);
+    const T = accion.getClip().duration, t = accion.time % T;
+    $('reacBarra').value = t <= reacIda ? t / reacIda : Math.max(0, (T - t) / reacIda);
+  }
+}
+
+// Órdenes del «Modo clase» (clase.html, misma página de origen): reproducir o pausar la reacción
+addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || !ev.data || ev.data.illari !== 'reaccion' || !accion) return;
+  if (ev.data.accion === 'reproducir') { accion.time = 0; mezclador.update(0); pausarReaccion(false); }
+  else if (ev.data.accion === 'pausa') pausarReaccion(true);
+});
+
+// ============================================================ Panel: enlaces, ángulo y curva de energía
+let foco = null, focoHasta = 0; // átomo agarrado (o el último, por unos segundos)
+function enlacesDeInteres() {
+  const delFoco = foco === null ? [] : enlaces.filter((e) => e.a === foco || e.b === foco);
+  const lista = enlaces.length <= 5 ? enlaces : delFoco.length ? delFoco : enlaces.slice(0, 5);
+  return { lista, delFoco };
+}
+function actualizarPanel() {
+  if (foco !== null && !atomos[foco].agarrado && performance.now() > focoHasta) foco = null;
+  const { lista, delFoco } = enlacesDeInteres();
+  const filas = lista.map((e) => {
+    const r = dist(e.a, e.b);
+    const valor = e.roto ? '<span class="roto">roto</span>' : `${num(r)} Å · ${Math.round(morse(e, r))} kJ/mol`;
+    return `<div class="dato${delFoco.includes(e) ? ' foco' : ''}"><b>${e.nombre}</b><span class="valor">${valor}</span></div>`;
+  });
+  // ángulos: los del átomo agarrado; si no hay, los del átomo central
+  let listaAng = angulos.filter((g) => enlaceActivo(g.c, g.i) && enlaceActivo(g.c, g.j));
+  if (foco !== null) listaAng = listaAng.filter((g) => g.c === foco || g.i === foco || g.j === foco);
+  else { const c = atomos.findIndex((_, i) => esCentral(i)); listaAng = listaAng.filter((g) => g.c === c); }
+  if (listaAng.length) {
+    const vals = listaAng.map((g) => {
+      const u = sub(atomos[g.i].p, atomos[g.c].p), w = sub(atomos[g.j].p, atomos[g.c].p);
+      return (Math.acos(Math.max(-1, Math.min(1, (u.x * w.x + u.y * w.y + u.z * w.z) / (largo(u) * largo(w))))) * 180) / Math.PI;
+    });
+    const g0 = listaAng[0];
+    const nombre = `${atomos[g0.i].el}–${atomos[g0.c].el}–${atomos[g0.j].el}`;
+    const iguales = Math.max(...vals) - Math.min(...vals) < 0.6;
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const texto = iguales ? `${num(vals[0], 1)}°${vals.length > 1 ? ` (×${vals.length})` : ''}`
+      : vals.length === 2 ? vals.map((v) => num(v, 1) + '°').join(' · ') : `${num(min, 1)}–${num(max, 1)}°`;
+    filas.push(`<div class="dato"><b>Ángulo ${nombre}</b><span class="valor">${texto}</span></div>`);
+  } else if (angulos.length) {
+    filas.push(`<div class="dato"><b>Ángulo</b><span class="valor">—</span></div>`);
+  }
+  $('datos').innerHTML = filas.join('');
+  dibujarGrafica(delFoco);
+}
+
+function dibujarGrafica(delFoco) {
+  const g = $('grafica'), c = g.getContext('2d'), k = devicePixelRatio;
+  const w = g.width / k, h = g.height / k;
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.clearRect(0, 0, w, h);
+  // enlace que se grafica: el más estirado entre los del átomo agarrado (o entre todos)
+  const candidatos = (delFoco.length ? delFoco : enlaces).filter((e) => !e.roto);
+  const e0 = candidatos.sort((a, b) => morse(b, dist(b.a, b.b)) - morse(a, dist(a.a, a.b)))[0] || enlaces[0];
+  if (!e0) return;
+  const rMin = e0.re * 0.6, rMax = e0.re + 3.33 / e0.alfa + 0.4, vMax = e0.De * 1.25;
+  const m = { l: 26, r: 6, t: 14, b: 26 };
+  const X = (r) => m.l + ((r - rMin) / (rMax - rMin)) * (w - m.l - m.r);
+  const Y = (v) => h - m.b - (Math.min(v, vMax) / vMax) * (h - m.t - m.b);
+  c.strokeStyle = '#555'; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(m.l, m.t - 4); c.lineTo(m.l, h - m.b); c.lineTo(w - m.r, h - m.b); c.stroke();
+  c.setLineDash([3, 3]); c.strokeStyle = '#B22318';
+  c.beginPath(); c.moveTo(m.l, Y(e0.De)); c.lineTo(w - m.r, Y(e0.De)); c.stroke(); c.setLineDash([]);
+  c.fillStyle = '#B22318'; c.font = '700 9px system-ui'; c.textAlign = 'right';
+  c.fillText(`${e0.aprox ? '≈ ' : ''}${e0.De} kJ/mol`, w - m.r, Y(e0.De) - 3);
+  c.strokeStyle = '#1B2F6E'; c.lineWidth = 2; c.beginPath();
+  for (let i = 0; i <= 80; i++) { const r = rMin + (i / 80) * (rMax - rMin); i ? c.lineTo(X(r), Y(morse(e0, r))) : c.moveTo(X(r), Y(morse(e0, r))); }
+  c.stroke();
+  const rRup = e0.re + 3.33 / e0.alfa;
+  c.strokeStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.moveTo(X(rRup), m.t); c.lineTo(X(rRup), h - m.b); c.stroke();
+  // puntos: todos los enlaces del mismo tipo; el graficado, más grande
+  for (const e of enlaces) {
+    if (e.roto || e.nombre !== e0.nombre) continue;
+    const r = Math.min(dist(e.a, e.b), rMax);
+    c.fillStyle = e === e0 ? '#1B2F6E' : '#8FA3C7';
+    c.beginPath(); c.arc(X(r), Y(morse(e, r)), e === e0 ? 5 : 3.5, 0, 2 * Math.PI); c.fill();
+    c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.stroke();
+  }
+  c.fillStyle = '#333'; c.font = '600 9px system-ui'; c.textAlign = 'center';
+  c.fillText(`distancia ${e0.nombre} (Å)`, (m.l + w - m.r) / 2, h - 3);
+  c.save(); c.translate(9, (m.t + h - m.b) / 2); c.rotate(-Math.PI / 2); c.fillText('energía', 0, 0); c.restore();
+  c.fillStyle = '#555';
+  for (let r = Math.ceil(rMin); r <= rMax; r++) c.fillText(String(r), X(r), h - m.b + 10);
+}
+
+// ============================================================ Agarrar átomos o girar (manos y dedos)
+const agarres = new Map(); // id → { tipo: 'atomo' | 'girar', atomo?, x, y, px?, py? }
+let ultimaInteraccion = -1e9;
+function atomoCercano(x, y) {
+  let mejor = -1, mejorZ = -Infinity, dMejor = Infinity;
+  atomos.forEach((a, i) => {
+    if (a.agarrado) return;
+    const s = aPantalla(a.p);
+    const d = Math.hypot(s.x - x, s.y - y);
+    const alcance = Math.max(44, a.radio * pxPorA * 1.7);
+    // si hay varios cerca, gana el que está más adelante (más cerca de la cámara)
+    if (d < alcance && (a.p.z > mejorZ + 0.3 || (Math.abs(a.p.z - mejorZ) <= 0.3 && d < dMejor))) { mejor = i; mejorZ = a.p.z; dMejor = d; }
+  });
+  return mejor;
+}
+function agarrar(id, x, y, soloAtomos = false) {
+  ultimaInteraccion = performance.now();
+  const i = orbitalActivo ? -1 : atomoCercano(x, y); // con un orbital a la vista la molécula no se deforma
+  if (i >= 0) {
+    agarres.set(id, { tipo: 'atomo', atomo: i, x, y });
+    atomos[i].agarrado = id;
+    foco = i;
+  } else if (!soloAtomos) {
+    // dedo en un espacio vacío: un dedo gira, dos dedos hacen zoom
+    agarres.set(id, { tipo: 'girar', x, y, px: x, py: y });
+  }
+}
+function mover(id, x, y) {
+  const g = agarres.get(id);
+  if (!g) return;
+  g.x = x; g.y = y;
+  ultimaInteraccion = performance.now();
+}
+function soltar(id) {
+  const g = agarres.get(id);
+  if (!g) return;
+  if (g.tipo === 'atomo') { atomos[g.atomo].agarrado = null; focoHasta = performance.now() + 4000; }
+  agarres.delete(id);
+  ultimaInteraccion = performance.now();
+}
+function aplicarAgarres() {
+  const giros = [...agarres.values()].filter((g) => g.tipo === 'girar');
+  if (giros.length >= 2) {
+    const [a, b] = giros;
+    const d = Math.hypot(a.x - b.x, a.y - b.y), dAntes = Math.hypot(a.px - b.px, a.py - b.py);
+    if (dAntes > 10) aplicarZoom(zoom * (d / dAntes));
+    desplazar((a.x + b.x - a.px - b.px) / 2, (a.y + b.y - a.py - b.py) / 2);
+  } else if (giros.length === 1) {
+    const g = giros[0], dx = g.x - g.px, dy = g.y - g.py;
+    if (dx || dy) girar(dy * 0.012, dx * 0.012);
+  }
+  giros.forEach((g) => { g.px = g.x; g.py = g.y; });
+  for (const g of agarres.values()) {
+    if (g.tipo !== 'atomo') continue;
+    const a = atomos[g.atomo];
+    const obj = aMundo(g.x, g.y);
+    const n = limitar(a, { x: obj.x, y: obj.y, z: a.p.z });
+    if (esCentral(g.atomo)) {
+      // el átomo central arrastra todo lo que está unido a él
+      const dx = n.x - a.p.x, dy = n.y - a.p.y;
+      for (const j of componente(g.atomo)) if (j !== g.atomo && !atomos[j].agarrado) { atomos[j].p.x += dx; atomos[j].p.y += dy; }
+      reposo.forEach((r) => { r.x += dx; r.y += dy; });
+    }
+    a.p.x = n.x; a.p.y = n.y;
+  }
+}
+
+lienzo.addEventListener('pointerdown', (ev) => {
+  agarrar('toque' + ev.pointerId, ev.clientX, ev.clientY);
+  try { lienzo.setPointerCapture(ev.pointerId); } catch { /* sin captura: igual funciona */ }
+});
+lienzo.addEventListener('pointermove', (ev) => mover('toque' + ev.pointerId, ev.clientX, ev.clientY));
+for (const t of ['pointerup', 'pointercancel']) lienzo.addEventListener(t, (ev) => soltar('toque' + ev.pointerId));
+
+// ============================================================ Cámara
+const video = $('video');
+let modoCamara = params.get('frontal') === '1' ? 'user' : 'environment', flujo = null; // ?frontal=1: modo presentador
+async function encenderCamara() {
+  if (flujo) flujo.getTracks().forEach((t) => t.stop());
+  try {
+    flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: modoCamara, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    video.srcObject = flujo;
+    await video.play();
+    video.classList.toggle('espejo', modoCamara === 'user');
+    return true;
+  } catch (e) {
+    console.warn(e);
+    estado('Sin cámara: usa el dedo sobre la pantalla');
+    return false;
+  }
+}
+$('btnCamara').onclick = async () => {
+  modoCamara = modoCamara === 'environment' ? 'user' : 'environment';
+  manosPrevias = [];
+  for (const id of [...agarres.keys()]) if (id.startsWith('mano')) soltar(id);
+  await encenderCamara();
+};
+$('btnReiniciar').onclick = () => reiniciar();
+function mostrarPanel(ver, recordar = true) {
+  $('panel').classList.toggle('oculto', !ver);
+  const b = $('btnPanel');
+  b.classList.toggle('apagado', !ver);
+  b.setAttribute('aria-pressed', String(ver));
+  b.title = b.ariaLabel = ver ? 'Ocultar datos' : 'Mostrar datos';
+  b.setAttribute('aria-label', b.title);
+  calcularZona();
+  if (ver) actualizarPanel();
+  if (recordar) try { localStorage.setItem('illari:manos:panel', ver ? '1' : '0'); } catch { /* sin almacenamiento */ }
+}
+$('btnPanel').onclick = () => mostrarPanel($('panel').classList.contains('oculto'));
+$('btnAyuda').onclick = () => { $('btnEmpezar').textContent = 'Continuar'; $('intro').classList.remove('oculto'); };
+
+// ============================================================ Detección de manos (MediaPipe)
+let detector = null, ultimoTiempoVideo = -1;
+async function cargarDetector() {
+  estado('Cargando el detector de manos…');
+  try {
+    const { FilesetResolver, HandLandmarker } = await import(`${MEDIAPIPE}/vision_bundle.mjs`);
+    const archivos = await FilesetResolver.forVisionTasks(`${MEDIAPIPE}/wasm`);
+    const opciones = (delegate) => ({
+      baseOptions: { modelAssetPath: MODELO_MANOS, delegate }, runningMode: 'VIDEO', numHands: 2,
+      minHandDetectionConfidence: 0.5, minHandPresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+    });
+    try { detector = await HandLandmarker.createFromOptions(archivos, opciones('GPU')); }
+    catch { detector = await HandLandmarker.createFromOptions(archivos, opciones('CPU')); }
+    estado('');
+  } catch (e) {
+    console.warn(e);
+    detector = null;
+    estado('Detector de manos no disponible: usa el dedo');
+  }
+}
+function puntoPantalla(l) {
+  const vw = video.videoWidth || W, vh = video.videoHeight || H;
+  const esc = Math.max(W / vw, H / vh);
+  let x = l.x * vw * esc + (W - vw * esc) / 2;
+  const y = l.y * vh * esc + (H - vh * esc) / 2;
+  if (modoCamara === 'user') x = W - x;
+  return { x, y };
+}
+// Umbrales de los gestos (se pueden ajustar)
+const GESTO = {
+  pinza: 0.32, soltarPinza: 0.5,  // distancia pulgar–índice ÷ tamaño de la mano
+  estirado: 1.15, doblado: 1.0,   // distancia punta–muñeca ÷ distancia articulación–muñeca
+  cuadros: 3,                     // cuadros seguidos para aceptar un gesto (evita saltos)
+  giro: 0.012,                    // radianes por píxel al girar con el puño
+  zoom: 1.5,                      // sensibilidad del zoom al acercar/alejar la mano
+};
+// Clasifica la mano: 'puno' (todos los dedos doblados), 'paz' (índice y medio estirados, anular y meñique doblados)
+// o 'senalar' (solo el índice estirado)
+function clasificarMano(P) {
+  const d = (a, b) => Math.hypot(P[a].x - P[b].x, P[a].y - P[b].y);
+  const razon = [[8, 6], [12, 10], [16, 14], [20, 18]].map(([punta, art]) => d(punta, 0) / (d(art, 0) || 1));
+  const estirado = razon.map((x) => x > GESTO.estirado), doblado = razon.map((x) => x < GESTO.doblado);
+  if (doblado.every(Boolean) && razon[0] < GESTO.doblado - 0.05) return 'puno';
+  if (estirado[0] && estirado[1] && doblado[2] && doblado[3]) return 'paz';
+  if (estirado[0] && doblado[1] && doblado[2] && doblado[3]) return 'senalar';
+  return null;
+}
+let manosPrevias = [], siguienteId = 0;
+function procesarManos(listas) {
+  const nuevas = listas.map((lms) => {
+    const P = lms.map(puntoPantalla);
+    const tam = Math.hypot(P[0].x - P[9].x, P[0].y - P[9].y) || 1;
+    return { apertura: Math.hypot(P[4].x - P[8].x, P[4].y - P[8].y) / tam, punto: { x: (P[4].x + P[8].x) / 2, y: (P[4].y + P[8].y) / 2 },
+      centro: P[9], tam, candidato: clasificarMano(P) };
+  });
+  const usadas = new Set();
+  const suave = (a, b, k = 0.55) => ({ x: a.x * (1 - k) + b.x * k, y: a.y * (1 - k) + b.y * k });
+  const actuales = nuevas.map((m) => {
+    let previa = null, dMin = Infinity;
+    for (const p of manosPrevias) {
+      if (usadas.has(p.id)) continue;
+      const d = Math.hypot(p.centro.x - m.centro.x, p.centro.y - m.centro.y);
+      if (d < dMin && d < 250) { dMin = d; previa = p; }
+    }
+    if (previa) usadas.add(previa.id);
+    const id = previa ? previa.id : 'mano' + siguienteId++;
+    // gesto estable: el candidato debe repetirse varios cuadros seguidos
+    const cuenta = previa && previa.candidato === m.candidato ? previa.cuenta + 1 : 1;
+    const gestoAntes = previa ? previa.gesto : null;
+    const gesto = cuenta >= GESTO.cuadros ? m.candidato : gestoAntes;
+    const antes = previa ? previa.pinza : false;
+    const pinza = gesto === 'puno' ? false : antes ? m.apertura < GESTO.soltarPinza : m.apertura < GESTO.pinza;
+    return {
+      id, centro: m.centro, candidato: m.candidato, cuenta, gesto, gestoAntes, pinza, nueva: pinza && !antes,
+      punto: previa ? suave(previa.punto, m.punto) : m.punto,
+      centroSuave: previa ? suave(previa.centroSuave, m.centro, 0.5) : m.centro,
+      centroSuaveAntes: previa ? previa.centroSuave : null,
+      tamSuave: previa ? previa.tamSuave * 0.6 + m.tam * 0.4 : m.tam,
+      tam0: previa ? previa.tam0 : m.tam, zoom0: previa ? previa.zoom0 : zoom,
+    };
+  });
+  for (const p of manosPrevias) if (!actuales.some((a) => a.id === p.id)) soltar(p.id);
+  for (const m of actuales) {
+    if (m.gesto === 'puno') {
+      // ✊ girar: la molécula sigue el movimiento del puño
+      soltar(m.id);
+      if (m.gestoAntes === 'puno' && m.centroSuaveAntes) {
+        const dx = m.centroSuave.x - m.centroSuaveAntes.x, dy = m.centroSuave.y - m.centroSuaveAntes.y;
+        if (dx || dy) girar(dy * GESTO.giro, dx * GESTO.giro);
+      }
+      ultimaInteraccion = performance.now();
+    } else if (m.gesto === 'senalar' && !m.pinza) {
+      // ☝️ mover: la molécula sigue a la mano (arriba, abajo, a los lados)
+      soltar(m.id);
+      if (m.gestoAntes === 'senalar' && m.centroSuaveAntes)
+        desplazar(m.centroSuave.x - m.centroSuaveAntes.x, m.centroSuave.y - m.centroSuaveAntes.y);
+      ultimaInteraccion = performance.now();
+    } else if (m.gesto === 'paz' && !m.pinza) {
+      // ✌️ zoom: acercar la mano a la cámara agranda la molécula
+      soltar(m.id);
+      if (m.gestoAntes !== 'paz') { m.tam0 = m.tamSuave; m.zoom0 = zoom; }
+      else aplicarZoom(m.zoom0 * (m.tamSuave / m.tam0) ** GESTO.zoom);
+      ultimaInteraccion = performance.now();
+    } else if (m.nueva) agarrar(m.id, m.punto.x, m.punto.y, true);
+    else if (m.pinza) mover(m.id, m.punto.x, m.punto.y);
+    else soltar(m.id);
+  }
+  manosPrevias = actuales;
+  dibujarManos(actuales);
+}
+// Íconos dentro del círculo: girar (flecha circular), mover (cruz de flechas), zoom (±)
+function dibujarIcono(c, gesto, x, y) {
+  c.save();
+  c.strokeStyle = '#fff'; c.fillStyle = '#fff'; c.lineWidth = 2.5; c.lineCap = 'round'; c.lineJoin = 'round';
+  const punta = (px, py, ang) => {
+    c.beginPath();
+    c.moveTo(px + 6 * Math.cos(ang + 2.5), py + 6 * Math.sin(ang + 2.5));
+    c.lineTo(px, py);
+    c.lineTo(px + 6 * Math.cos(ang - 2.5), py + 6 * Math.sin(ang - 2.5));
+    c.stroke();
+  };
+  if (gesto === 'puno') {
+    c.beginPath(); c.arc(x, y, 10, -Math.PI * 0.2, Math.PI * 1.4); c.stroke();
+    const a = Math.PI * 1.4;
+    punta(x + 10 * Math.cos(a), y + 10 * Math.sin(a), a + Math.PI / 2);
+  } else if (gesto === 'senalar') {
+    c.beginPath(); c.moveTo(x - 12, y); c.lineTo(x + 12, y); c.moveTo(x, y - 12); c.lineTo(x, y + 12); c.stroke();
+    punta(x + 12, y, 0); punta(x - 12, y, Math.PI); punta(x, y - 12, -Math.PI / 2); punta(x, y + 12, Math.PI / 2);
+  } else {
+    c.font = '800 22px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText('±', x, y + 1);
+  }
+  c.restore();
+}
+// Indicadores: circulito de la pinza (amarillo al sujetar un átomo); íconos al girar, mover o hacer zoom
+function dibujarManos(manos) {
+  const c = $('manos').getContext('2d'), k = devicePixelRatio;
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.clearRect(0, 0, W, H);
+  for (const m of manos) {
+    c.lineWidth = 3;
+    if (m.gesto === 'puno' || ((m.gesto === 'paz' || m.gesto === 'senalar') && !m.pinza)) {
+      const p = m.centroSuave;
+      c.strokeStyle = '#ffffff'; c.fillStyle = 'rgba(27,47,110,.55)';
+      c.beginPath(); c.arc(p.x, p.y, 24, 0, 2 * Math.PI); c.fill(); c.stroke();
+      dibujarIcono(c, m.gesto, p.x, p.y);
+      continue;
+    }
+    const g = agarres.get(m.id);
+    const sujeta = g && g.tipo === 'atomo';
+    c.strokeStyle = m.pinza ? (sujeta ? '#F5B400' : '#ffffff') : 'rgba(255,255,255,.6)';
+    c.fillStyle = m.pinza ? (sujeta ? 'rgba(245,180,0,.35)' : 'rgba(255,255,255,.25)') : 'transparent';
+    c.beginPath(); c.arc(m.punto.x, m.punto.y, m.pinza ? 16 : 22, 0, 2 * Math.PI); c.fill(); c.stroke();
+  }
+}
+
+// ============================================================ Foto y video
+// Dibuja un cuadro igual a la pantalla: cámara, molécula, etiquetas, logo, nombre y el panel (si está visible).
+// No incluye los botones, los avisos ni los indicadores de la mano.
+function componer(g, W, H) {
+  const fondo = g.createLinearGradient(0, 0, W * 0.4, H);
+  fondo.addColorStop(0, '#20414f'); fondo.addColorStop(1, '#0d1b24');
+  g.fillStyle = fondo; g.fillRect(0, 0, W, H);
+  if (flujo && video.readyState >= 2) IllariCaptura.dibujarVideoCubriendo(g, video, W, H, modoCamara === 'user');
+  render.render(escena, camara);
+  g.drawImage(lienzo, 0, 0, W, H);
+  // símbolos de los átomos
+  g.font = '800 7px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  etiquetas.forEach((e, i) => {
+    if (e.style.opacity === '0') return;
+    const x = parseFloat(e.style.left), y = parseFloat(e.style.top), clara = atomos[i]?.clara;
+    g.lineWidth = 2; g.strokeStyle = clara ? '#000' : '#fff'; g.fillStyle = clara ? '#fff' : '#111';
+    g.strokeText(e.textContent, x, y); g.fillText(e.textContent, x, y);
+  });
+  // barra superior: degradado, logo y nombre de la molécula
+  const rb = $('barra').getBoundingClientRect();
+  const sombra = g.createLinearGradient(0, 0, 0, rb.bottom);
+  sombra.addColorStop(0, 'rgba(0,0,0,.45)'); sombra.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = sombra; g.fillRect(0, 0, W, rb.bottom);
+  const logo = $('logo');
+  let xNombre = 10;
+  if (logo && logo.complete && logo.naturalWidth) {
+    const rl = logo.getBoundingClientRect();
+    g.drawImage(logo, rl.left, rl.top, rl.width, rl.height);
+    xNombre = rl.right + 8;
+  }
+  const rt = $('titulo').getBoundingClientRect();
+  g.save();
+  g.font = '800 17px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 3; g.shadowOffsetY = 1; g.fillStyle = '#fff';
+  g.fillText($('titulo').textContent, xNombre, rt.top + rt.height / 2, W - xNombre - 12);
+  g.restore();
+  // panel de datos
+  const panel = $('panel');
+  if (!panel.classList.contains('oculto')) {
+    const rp = panel.getBoundingClientRect();
+    g.save();
+    g.shadowColor = 'rgba(0,0,0,.25)'; g.shadowBlur = 8; g.shadowOffsetY = 2;
+    g.fillStyle = 'rgba(255,255,255,.86)';
+    g.beginPath();
+    if (g.roundRect) g.roundRect(rp.left, rp.top, rp.width, rp.height, 16); else g.rect(rp.left, rp.top, rp.width, rp.height);
+    g.fill();
+    g.restore();
+    g.textAlign = 'left'; g.textBaseline = 'middle';
+    panel.querySelectorAll('.dato').forEach((fila) => {
+      const foco = fila.classList.contains('foco');
+      const b = fila.querySelector('b'), v = fila.querySelector('.valor');
+      if (b) {
+        const r = b.getBoundingClientRect();
+        g.font = '800 13px system-ui, sans-serif'; g.fillStyle = foco ? '#1B2F6E' : '#111';
+        g.fillText((foco ? '▸ ' : '') + b.textContent, r.left, r.top + r.height / 2);
+      }
+      if (v) {
+        const r = v.getBoundingClientRect(), roto = !!v.querySelector('.roto');
+        g.font = (roto ? '800' : '400') + ' 13px system-ui, sans-serif';
+        g.fillStyle = roto ? '#B22318' : foco ? '#1B2F6E' : '#111';
+        g.fillText(v.textContent, r.left, r.top + r.height / 2, Math.max(20, rp.right - r.left - 8));
+      }
+    });
+    const rg = $('grafica').getBoundingClientRect();
+    g.drawImage($('grafica'), rg.left, rg.top, rg.width, rg.height);
+  }
+}
+const nombreArchivo = () => 'illari-' + ((params.get('bio') || params.get('mat') || params.get('reac') || params.get('mol') || params.get('nombre') || 'molecula').normalize('NFD').replace(/[^a-z0-9-]/gi, '') || 'molecula');
+$('btnFoto').onclick = async () => {
+  $('flash').style.opacity = 0.8; setTimeout(() => ($('flash').style.opacity = 0), 150);
+  try { await IllariCaptura.foto(componer, nombreArchivo()); avisar('Foto guardada en Descargas'); }
+  catch (e) { console.warn(e); avisar('No se pudo tomar la foto'); }
+};
+const grabadora = IllariCaptura.grabadora({
+  componer, nombre: nombreArchivo, avisar: (t) => avisar(t, 2200),
+  alCambiar: (estado, s) => {
+    const b = $('btnGrabar'), r = $('rec');
+    const grabando = estado === 'grabando';
+    b.classList.toggle('grabando', grabando);
+    b.setAttribute('aria-label', grabando ? 'Detener grabación' : 'Grabar video');
+    b.title = b.getAttribute('aria-label');
+    r.classList.toggle('ver', grabando);
+    const t = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
+    if (grabando) r.textContent = `● ${t(s)} / ${t(window.__illariMaxSegundos || IllariCaptura.MAX_SEGUNDOS)}`;
+  },
+});
+$('btnGrabar').onclick = () => grabadora.alternar();
+
+// Para pruebas: manos simuladas y estado
+let simulando = null, sinGiro = false;
+window.__lab = {
+  simularManos: (listas) => { simulando = listas; },
+  estado: () => ({
+    atomos: atomos.map((a) => ({ el: a.el, ...a.p, agarrado: a.agarrado })),
+    enlaces: enlaces.map((e) => ({ nombre: e.nombre, roto: e.roto, r: dist(e.a, e.b), De: e.De })),
+    pantalla: atomos.map((a) => ({ ...aPantalla(a.p), z: a.p.z })),
+    zoom,
+    gestos: manosPrevias.map((m) => m.gesto),
+  }),
+  aNormalizado: (x, y) => {
+    const vw = video.videoWidth || W, vh = video.videoHeight || H;
+    const esc = Math.max(W / vw, H / vh);
+    if (modoCamara === 'user') x = W - x;
+    return { x: (x - (W - vw * esc) / 2) / (vw * esc), y: (y - (H - vh * esc) / 2) / (vh * esc) };
+  },
+  pausarGiro: (s) => { sinGiro = s; },
+};
+
+// ============================================================ Bucle principal
+let tAnterior = performance.now(), cuadro = 0;
+function bucle(t) {
+  const dt = Math.min(0.05, (t - tAnterior) / 1000);
+  tAnterior = t;
+  if (simulando) procesarManos(simulando);
+  else if (detector && video.readyState >= 2 && video.currentTime !== ultimoTiempoVideo) {
+    ultimoTiempoVideo = video.currentTime;
+    try { procesarManos(detector.detectForVideo(video, t).landmarks || []); } catch (e) { console.warn(e); }
+  }
+  // giro automático lento cuando nadie está interactuando
+  if (!sinGiro && agarres.size === 0 && t - ultimaInteraccion > 2500) girar(0, 0.35 * dt);
+  aplicarAgarres();
+  if (!reac && !RIGIDO) for (let i = 0; i < 4; i++) paso(dt / 4);
+  avanzarReaccion(dt);
+  aplicarAgarres();
+  dibujarMolecula();
+  if (cuadro++ % 3 === 0 && !$('panel').classList.contains('oculto')) actualizarPanel();
+  requestAnimationFrame(bucle);
+}
+
+// ============================================================ Inicio: cargar la molécula
+async function cargarMolecula() {
+  // Molécula enviada por la app dentro del enlace (#sdf=…): búsquedas de PubChem y «Mis moléculas».
+  // Va en el fragmento (#), así no se envía a ningún servidor y funciona sin internet.
+  const enlace = location.hash.match(/[#&]sdf=([^&]*)/);
+  if (enlace) {
+    let texto;
+    try { texto = decodeURIComponent(enlace[1]); } catch { throw new Error('El enlace de la molécula está incompleto.'); }
+    const datos = leerSDF(texto);
+    return { ...datos, nombre: params.get('nombre') || datos.nombre || 'Molécula', info: params.get('info') || '' };
+  }
+  if (MAT) {
+    let lista;
+    try { lista = await (await fetch('materiales.json', { cache: 'no-cache' })).json(); }
+    catch { throw new Error('No se pudo cargar la lista de materiales. Revisa tu conexión.'); }
+    const b = lista.find((x) => x.id === MAT);
+    if (!b) throw new Error('No se encontró ese material.');
+    const rep = b.reps[params.get('rep')] ? params.get('rep') : b.rep;
+    return { nombre: b.nombre, atomos: b.puntos, enlaces: [], info: b.descripcion || '', reaccion: { ...b, bio: true, mat: true, rep } };
+  }
+  if (BIO) {
+    let lista;
+    try { lista = await (await fetch('biomoleculas.json', { cache: 'no-cache' })).json(); }
+    catch { throw new Error('No se pudo cargar la lista de biomoléculas. Revisa tu conexión.'); }
+    const b = lista.find((x) => x.id === BIO);
+    if (!b) throw new Error('No se encontró esa biomolécula.');
+    const rep = b.reps[params.get('rep')] ? params.get('rep') : b.rep;
+    return { nombre: b.nombre, atomos: b.puntos, enlaces: [], info: b.descripcion || '', reaccion: { ...b, bio: true, rep } };
+  }
+  if (REAC) {
+    let lista;
+    try { lista = await (await fetch('reacciones.json', { cache: 'no-cache' })).json(); }
+    catch { throw new Error('No se pudo cargar la lista de reacciones. Revisa tu conexión.'); }
+    const r = lista.find((x) => x.id === REAC);
+    if (!r) throw new Error('No se encontró esa reacción.');
+    if (!r.atomos?.length) throw new Error('Esta reacción se publicó con una versión anterior: vuelve a publicar el Excel.');
+    return { nombre: r.titulo, atomos: r.atomos, enlaces: [], info: r.descripcion || '', reaccion: r };
+  }
+  const id = (params.get('mol') || '').toLowerCase();
+  let nombre = params.get('nombre') || '', archivo = params.get('archivo') || '', info = '', orbitales = null;
+  if (!archivo) {
+    try {
+      const datos = await (await fetch('temas.json', { cache: 'no-cache' })).json();
+      const m = (datos.moleculas || []).find((x) => x.id === id);
+      if (m) { archivo = m.archivo; nombre = nombre || m.nombre; info = m.info || m.descripcion || ''; orbitales = m.orbitales || null; }
+    } catch { /* sin lista: se intenta con el nombre directo */ }
+  }
+  if (!archivo && id) archivo = `moleculas/${id}.sdf`;
+  if (!archivo) throw new Error('No se indicó ninguna molécula.');
+  let r;
+  try { r = await fetch(archivo, { cache: 'no-cache' }); }
+  catch (e) { throw new Error('Esta molécula no está descargada en el celular. Conéctate a internet o, con internet, usa su botón de descarga para usarla sin conexión.'); }
+  if (!r.ok) throw new Error('No se encontró el archivo de la molécula.');
+  const datos = leerSDF(await r.text());
+  return { ...datos, nombre: nombre || datos.nombre || 'Molécula', info, orbitales };
+}
+
+medir();
+calcularZona();
+let iniciado = false;
+cargarMolecula().then((datos) => {
+  $('titulo').textContent = datos.nombre;
+  $('introTitulo').textContent = datos.nombre;
+  if (datos.info) {
+    // texto del Excel: se respetan los saltos de línea (Alt+Enter) y no se interpreta como HTML
+    const el = $('introInfo');
+    el.textContent = '';
+    datos.info.split(/\r?\n/).forEach((linea, i) => { if (i) el.appendChild(document.createElement('br')); el.appendChild(document.createTextNode(linea)); });
+    el.classList.remove('oculto');
+  }
+  reac = datos.reaccion || null;
+  prepararMolecula(datos);
+  medir();
+  if (!reac) actualizarPanel();
+  calcularZona();
+  reiniciar();
+  if (reac) {
+    prepararReaccion(reac);
+    $('introSub').innerHTML = reac.bio
+      ? '✊ Puño y mueve la mano: gira ' + (reac.mat ? 'el cristal' : 'la molécula') + '.<br>☝️ Señala con el índice y mueve la mano: muévelo.<br>✌️ Acerca o aleja la mano: zoom.<br>Abajo: ' + (reac.mat ? 'una celda, el cristal o las esferas.' : 'cintas, palitos o superficie.')
+      : '✊ Puño y mueve la mano: gira la reacción.<br>☝️ Señala con el índice y mueve la mano: muévela.<br>✌️ Acerca o aleja la mano: zoom.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.';
+  }
+  const pedido = (params.get('orb') || '').toUpperCase();
+  if (datos.orbitales?.modelos?.length) {
+    prepararOrbitales(datos.orbitales);
+    $('btnOrb').style.display = '';
+    mostrarOrbital(datos.orbitales.modelos.some((x) => x.nombre === pedido) ? pedido : null);
+  } else if (!reac && puedeEHT(datos)) {
+    // sin orbitales calculados al publicar (p. ej. moléculas buscadas en PubChem): Hückel extendido en el celular
+    $('btnOrb').style.display = '';
+    prepararEHT().then(() => {
+      if (pedido) { verOrbitales(true); mostrarOrbital(['HOMO-1', 'HOMO', 'LUMO', 'LUMO+1'].includes(pedido) ? pedido : 'HOMO'); }
+    }).catch((e) => { console.warn(e); $('btnOrb').style.display = 'none'; });
+  }
+  addEventListener('resize', () => { medir(); calcularZona(); });
+  let verPanel = true;
+  try { verPanel = localStorage.getItem('illari:manos:panel') !== '0'; } catch { /* sin almacenamiento */ }
+  if ((!verPanel || CLASE) && !reac && !$('orbitales').classList.contains('ver')) mostrarPanel(false, !CLASE);
+  if (CLASE) reiniciar(); // con el panel oculto, la molécula se centra en el espacio libre
+  requestAnimationFrame(bucle);
+  const b = $('btnEmpezar');
+  b.disabled = false; b.textContent = 'Empezar';
+  if (SIN_CAMARA) {
+    $('introSub').innerHTML = reac?.mat ? '☝️ Un dedo: gira el cristal.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>Abajo: una celda, el cristal o las esferas.'
+      : reac?.bio ? '☝️ Un dedo: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>Abajo: cintas, palitos o superficie.'
+      : reac ? '☝️ Un dedo: gira la reacción.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.'
+      : '☝️ Un dedo sobre un átomo: agárralo y estíralo.<br>☝️ Un dedo en el vacío: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.';
+    $('btnCamara').style.display = 'none';
+  }
+  b.onclick = async () => {
+    $('intro').classList.add('oculto');
+    if (iniciado) return;
+    iniciado = true;
+    if (SIN_CAMARA) { if (!CLASE) estado('Vista 3D: usa el dedo sobre la pantalla'); return; }
+    if (await encenderCamara()) await cargarDetector();
+  };
+  if (CLASE) b.click();
+}).catch((e) => fallo('No se pudo abrir la molécula', e.message));
+</script>
+</body>
+</html>
