@@ -77,7 +77,7 @@
   } catch (e) { ruta = null; }
 
   // v1: solo moléculas de PubChem · v2: etapas con tipo (k), nivel (nv) y grado (g)
-  const TIPOS = { p: '🧪 Molécula 3D', a: '⚛️ Átomo · modelo planetario', t: '🖨️ Con marcadores', m: '💧 Molécula de la app', r: '⚡ Reacción', b: '🧬 Biomolécula (PDB)', c: '💎 Material (cristal)' };
+  const TIPOS = { p: '🧪 Molécula 3D', a: '⚛️ Átomo · modelo planetario', t: '🖨️ Con marcadores', m: '💧 Molécula de la app', r: '⚡ Reacción', b: '🧬 Biomolécula (PDB)', c: '💎 Material (cristal)', d: '🧬 Biomolécula (PDB)', o: '💎 Material (cristal)' };
   const NIVELES = { primaria: 'Primaria', secundaria: 'Secundaria', universidad: 'Universidad' };
   if (!ruta || (ruta.v !== 1 && ruta.v !== 2) || !Array.isArray(ruta.e) || !ruta.e.length) {
     $('mal').classList.remove('oculto');
