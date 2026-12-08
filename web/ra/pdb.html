@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<title>Estructura del PDB · Illari OpenLab</title>
+<!--
+  Cualquier estructura del Protein Data Bank, directo del RCSB (sin servidores propios): pdb.html?id=4HHB
+  La abre la búsqueda de la app («Moléculas de la vida» → Buscar). Visor: 3Dmol.js (BSD).
+  Cintas (cartoon) · Palitos (licorice) · Superficie; cámara de fondo (trasera/frontal) y gestos con el dedo.
+-->
+<script src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"></script>
+<style>
+  :root { --fondo: #B8E3E9; --azul: #1B2F6E; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fondo); font-family: system-ui, -apple-system, Roboto, sans-serif; color: #111; }
+  body.cam { background: #000; }
+  #video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
+  body.cam #video { display: block; }
+  #video.espejo { transform: scaleX(-1); }
+  #visor { position: fixed; left: 0; right: 0; top: 0; bottom: 0; }
+  #barra { position: fixed; z-index: 5; left: 0; right: 0; top: 0; display: flex; align-items: center; gap: 8px; padding: calc(env(safe-area-inset-top) + 8px) 10px 8px; }
+  body.cam #barra { background: linear-gradient(rgba(0,0,0,.45), rgba(0,0,0,0)); }
+  #titulo { flex: 1; min-width: 0; font-weight: 800; font-size: 17px; color: var(--azul); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  body.cam #titulo { color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+  .icono { width: 42px; height: 42px; border: 0; border-radius: 21px; background: rgba(255,255,255,.88); color: var(--azul); font-size: 19px; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 4px rgba(0,0,0,.3); flex: none; }
+  #btnGirar { display: none; }
+  body.cam #btnGirar { display: flex; }
+  #panel { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); background: rgba(255,255,255,.92); border-radius: 16px; padding: 9px 11px;
+           display: flex; flex-direction: column; gap: 7px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  #reps { display: flex; gap: 6px; }
+  #reps button { flex: 1; height: 38px; border: 2px solid #111; background: #fff; font-weight: 800; font-size: 13.5px; }
+  #reps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+  #info { font-size: 12.5px; line-height: 1.35; }
+  #pie { font-size: 10.5px; color: #555; display: flex; gap: 10px; flex-wrap: wrap; }
+  #pie a { color: var(--azul); font-weight: 700; }
+  #estado { position: fixed; z-index: 6; left: 50%; top: 45%; transform: translate(-50%, -50%); background: rgba(0,0,0,.6); color: #fff; padding: 10px 16px; border-radius: 14px; font-weight: 700; text-align: center; max-width: 86%; }
+  #estado:empty { display: none; }
+</style>
+</head>
+<body>
+<video id="video" playsinline muted autoplay></video>
+<div id="visor"></div>
+<div id="barra">
+  <div id="titulo">Estructura del PDB</div>
+  <button class="icono" id="btnGirar" aria-label="Cambiar a la otra cámara" title="Cámara trasera / frontal">🔄</button>
+  <button class="icono" id="btnCam" aria-label="Ver con la cámara de fondo" title="Cámara de fondo">📷</button>
+  <button class="icono" id="btnCentrar" aria-label="Centrar" title="Centrar">⟲</button>
+</div>
+<div id="panel">
+  <div id="reps"><button data-rep="cintas" class="on">Cintas</button><button data-rep="palitos">Palitos</button><button data-rep="superficie">Superficie</button></div>
+  <div id="info"></div>
+  <div id="pie"><span>Datos: RCSB PDB · visor 3Dmol.js</span><a id="rcsb" target="_blank" rel="noopener">Ver en rcsb.org ↗</a></div>
+</div>
+<div id="estado">Cargando…</div>
+<script>
+(async () => {
+  const q = new URLSearchParams(location.search);
+  const $ = (id) => document.getElementById(id);
+  const id = (q.get('id') || '').toUpperCase();
+  const estado = (t) => ($('estado').textContent = t);
+  if (!/^[0-9][A-Z0-9]{3}$/.test(id)) return estado('Código PDB no válido (4 caracteres, por ejemplo 4HHB).');
+  $('rcsb').href = `https://www.rcsb.org/structure/${id}`;
+  const visor = $3Dmol.createViewer($('visor'), { backgroundColor: 'white', backgroundAlpha: 0, antialias: true });
+  // datos de la entrada (título, método) y archivo de coordenadas
+  let entrada = {};
+  try { entrada = await (await fetch(`https://data.rcsb.org/rest/v1/core/entry/${id}`)).json(); } catch { /* sin título */ }
+  const titulo = entrada?.struct?.title || id;
+  $('titulo').textContent = q.get('nombre') || `PDB ${id}`;
+  document.title = ($('titulo').textContent) + ' · Illari OpenLab';
+  let texto;
+  try {
+    const r = await fetch(`https://files.rcsb.org/download/${id}.cif`);
+    if (!r.ok) throw new Error(r.status === 404 ? 'no existe' : 'error');
+    texto = await r.text();
+  } catch (e) {
+    return estado(e.message === 'no existe' ? `El código ${id} no existe en el PDB.` : 'No se pudo descargar del RCSB. Revisa tu conexión.');
+  }
+  const modelo = visor.addModel(texto, 'cif', { doAssembly: false, noSecondaryStructure: false });
+  visor.setStyle({ resn: ['HOH', 'WAT', 'DOD'] }, {});
+  const nAtomos = modelo.selectedAtoms({ not: { resn: ['HOH', 'WAT', 'DOD'] } }).filter((a) => a.elem !== 'H').length;
+  const info = entrada?.rcsb_entry_info || {};
+  $('info').textContent = `${titulo.charAt(0) + titulo.slice(1).toLowerCase()} · ${nAtomos.toLocaleString('es-PE')} átomos${info.experimental_method ? ' · ' + info.experimental_method.toLowerCase() : ''}${info.resolution_combined?.[0] ? ' · ' + info.resolution_combined[0].toFixed(2) + ' Å' : ''}`;
+  const ligandos = { hetflag: true, not: { resn: ['HOH', 'WAT', 'DOD', 'GOL', 'EDO', 'SO4', 'PO4', 'PEG', 'ACT', 'DMS', 'CL', 'NA'] } };
+  let rep = 'cintas', superficie = null;
+  function poner(r) {
+    rep = r;
+    document.querySelectorAll('#reps button').forEach((b) => b.classList.toggle('on', b.dataset.rep === r));
+    if (superficie !== null) { visor.removeSurface(superficie); superficie = null; }
+    visor.setStyle({}, {});
+    if (r === 'cintas') {
+      visor.setStyle({ not: { hetflag: true } }, { cartoon: { colorscheme: 'chain', thickness: 0.6 } });
+      visor.setStyle(ligandos, { stick: { radius: 0.25, colorscheme: 'Jmol' } });
+    } else if (r === 'palitos') {
+      if (nAtomos > 15000) estado('Son muchos átomos: puede ir lento en este celular.'), setTimeout(() => estado(''), 2500);
+      visor.setStyle({ not: { resn: ['HOH', 'WAT', 'DOD'] } }, { stick: { radius: 0.18, colorscheme: 'Jmol' } });
+    } else {
+      estado('Calculando la superficie…');
+      visor.setStyle(ligandos, { stick: { radius: 0.25, colorscheme: 'Jmol' } });
+      setTimeout(() => {
+        superficie = visor.addSurface($3Dmol.SurfaceType.VDW, { opacity: 1, colorscheme: 'chain' }, { not: { hetflag: true } });
+        Promise.resolve(superficie).then(() => estado(''));
+        visor.render();
+      }, 50);
+    }
+    visor.render();
+  }
+  document.querySelectorAll('#reps button').forEach((b) => (b.onclick = () => b.dataset.rep !== rep && poner(b.dataset.rep)));
+  poner(nAtomos > 60000 ? 'cintas' : (q.get('rep') || 'cintas'));
+  visor.zoomTo(); visor.render(); estado('');
+  $('btnCentrar').onclick = () => { visor.zoomTo(); visor.render(); };
+  // la molécula se ve en el espacio libre entre la barra y el panel
+  const ajustar = () => { $('visor').style.bottom = (innerHeight - $('panel').getBoundingClientRect().top) + 'px'; $('visor').style.top = $('barra').getBoundingClientRect().bottom + 'px'; visor.resize(); visor.render(); };
+  ajustar(); addEventListener('resize', ajustar);
+  // ---- cámara de fondo (trasera o frontal)
+  let flujo = null, frontal = false;
+  async function camara(on) {
+    if (flujo) flujo.getTracks().forEach((t) => t.stop());
+    flujo = null;
+    document.body.classList.toggle('cam', on);
+    if (!on) return;
+    try {
+      flujo = await navigator.mediaDevices.getUserMedia({ video: { facingMode: frontal ? 'user' : 'environment' }, audio: false });
+      $('video').srcObject = flujo;
+      $('video').classList.toggle('espejo', frontal);
+    } catch { document.body.classList.remove('cam'); estado('No se pudo abrir la cámara (revisa el permiso).'); setTimeout(() => estado(''), 2500); }
+  }
+  $('btnCam').onclick = () => camara(!document.body.classList.contains('cam'));
+  $('btnGirar').onclick = () => { frontal = !frontal; camara(true); };
+  document.addEventListener('visibilitychange', () => { if (document.hidden && flujo) camara(false); });
+})();
+</script>
+</body>
+</html>

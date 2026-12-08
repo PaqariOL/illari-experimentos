@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Biomolécula · Illari OpenLab</title>
+<!--
+  Vista 3D y RA de Google (Scene Viewer) de una biomolécula del catálogo (hoja «Biomoléculas»).
+  ?b=<id>&rep=cintas|palitos|superficie. La versión con cámara y gestos de manos es manos.html?bio=<id>.
+  Datos: RCSB PDB. «Leer más» abre el artículo de PDB-101 (Molecule of the Month) indicado en el Excel.
+-->
+<script>self.ModelViewerElement = { dracoDecoderLocation: 'https://www.gstatic.com/draco/versioned/decoders/1.5.6/' };</script>
+<script type="module" src="https://cdn.jsdelivr.net/npm/@google/model-viewer@4.3.1/dist/model-viewer.min.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+<style>
+  :root { --fondo: #B8E3E9; --azul: #1B2F6E; --boton: #95B3B8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--fondo); font-family: system-ui, -apple-system, Roboto, sans-serif; color: #111; overflow: hidden; }
+  #cab { position: fixed; top: 0; left: 0; right: 0; padding: calc(env(safe-area-inset-top) + 10px) 12px 6px; text-align: center; pointer-events: none; }
+  #titulo { font-weight: 800; font-size: 19px; color: var(--azul); }
+  #sub { font-size: 12.5px; color: #333; margin-top: 2px; }
+  model-viewer { position: fixed; left: 0; right: 0; top: 62px; bottom: 0; width: 100%; height: auto; --poster-color: transparent; }
+  #panel { position: fixed; left: 10px; right: 10px; bottom: calc(env(safe-area-inset-bottom) + 10px); background: rgba(255,255,255,.92);
+           border-radius: 16px; padding: 10px 12px; box-shadow: 0 2px 8px rgba(0,0,0,.15); display: flex; flex-direction: column; gap: 8px; }
+  #reps { display: flex; gap: 6px; }
+  #reps button { flex: 1; height: 38px; border: 2px solid #111; background: #fff; font-weight: 800; font-size: 13.5px; }
+  #reps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+  #reps button:disabled { opacity: .35; }
+  #leyenda { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; }
+  .item { display: flex; align-items: center; gap: 5px; }
+  .punto { width: 11px; height: 11px; border-radius: 50%; flex: none; }
+  #desc { font-size: 13px; line-height: 1.35; }
+  #pie { font-size: 10.5px; color: #555; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  #pie a { color: var(--azul); font-weight: 700; }
+  #mas { margin-left: auto; }
+  #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; font-size: 16px; }
+</style>
+</head>
+<body>
+<div id="cab"><div id="titulo"></div><div id="sub"></div></div>
+<model-viewer id="visor" camera-controls touch-action="pan-y" shadow-intensity="0.4" exposure="1.0" ar ar-modes="scene-viewer webxr quick-look"
+              interaction-prompt="none" environment-image="neutral"></model-viewer>
+<div id="panel">
+  <div id="reps"><button data-rep="cintas">Cintas</button><button data-rep="palitos">Palitos</button><button data-rep="superficie">Superficie</button></div>
+  <div id="leyenda"></div>
+  <div id="desc"></div>
+  <div id="pie"><span id="fuente"></span><a id="rcsb" target="_blank" rel="noopener">RCSB</a><a id="mas" target="_blank" rel="noopener">Leer más en PDB-101 ↗</a></div>
+</div>
+<div id="error"></div>
+<script type="module">
+  const q = new URLSearchParams(location.search);
+  const $ = (id) => document.getElementById(id);
+  const fallo = (t) => { $('error').textContent = t; $('error').style.display = 'flex'; $('panel').style.display = 'none'; };
+  let b;
+  try { b = (await (await fetch('biomoleculas.json')).json()).find((x) => x.id === q.get('b')); }
+  catch { fallo('No se pudo cargar. Revisa tu conexión.'); }
+  if (!b && !$('error').textContent) fallo('No se encontró esa biomolécula.');
+  if (b) {
+    document.title = b.nombre + ' · Illari OpenLab';
+    $('titulo').textContent = b.nombre;
+    $('sub').textContent = `${b.categoria} · PDB ${b.codigo}`;
+    $('desc').textContent = b.descripcion || '';
+    (b.leyenda || []).slice(0, 8).forEach((o) => {
+      const d = document.createElement('div'); d.className = 'item';
+      const p = document.createElement('span'); p.className = 'punto'; p.style.background = o.color;
+      d.append(p, o.texto); $('leyenda').appendChild(d);
+    });
+    $('fuente').textContent = `Datos: RCSB PDB${b.metodo ? ' · ' + b.metodo.toLowerCase() : ''}${b.resolucion ? ' · ' + b.resolucion + ' Å' : ''}`;
+    $('rcsb').href = `https://www.rcsb.org/structure/${b.codigo}`;
+    if (b.pdb101) $('mas').href = b.pdb101; else $('mas').remove();
+    let rep = b.reps[q.get('rep')] ? q.get('rep') : b.rep;
+    const poner = () => {
+      $('visor').src = b.reps[rep].archivo;
+      document.querySelectorAll('#reps button').forEach((x) => x.classList.toggle('on', x.dataset.rep === rep));
+    };
+    document.querySelectorAll('#reps button').forEach((x) => {
+      x.disabled = !b.reps[x.dataset.rep];
+      if (x.dataset.rep === 'palitos' && x.disabled) x.title = 'Demasiados átomos para palitos en un celular';
+      x.onclick = () => { if (!x.disabled) { rep = x.dataset.rep; poner(); } };
+    });
+    poner();
+    // el visor ocupa el espacio entre el título y el panel
+    const ajustar = () => { $('visor').style.bottom = (innerHeight - $('panel').getBoundingClientRect().top + 6) + 'px'; };
+    ajustar(); addEventListener('resize', ajustar);
+  }
+</script>
+</body>
+</html>

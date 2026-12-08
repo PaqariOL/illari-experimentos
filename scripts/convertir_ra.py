@@ -520,6 +520,89 @@ def leer_reacciones(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
     return lista
 
 
+# ---------------------------------------------------------------- Biomoléculas (RCSB PDB)
+SECCIONES_BIO = ["Moléculas de la vida", "Salud y enfermedad", "Biotecnología y nanotecnología", "Estructuras"]
+REPS_BIO = {"cintas": "cintas", "cinta": "cintas", "cartoon": "cintas", "palitos": "palitos", "licorice": "palitos",
+            "superficie": "superficie", "surface": "superficie"}
+
+
+def leer_biomoleculas(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
+    """
+    Hoja «Biomoléculas»: Nombre | Código PDB | Sección | Categoría | Representación | Descripción | PDB-101. Fila 2 = ejemplo.
+
+    Por cada código se descarga la estructura del RCSB PDB y se publican hasta tres modelos con la misma posición:
+    ra/biomoleculas/<id>-cintas.glb, -palitos.glb (hasta 15 000 átomos) y -superficie.glb. Las secciones y
+    categorías siguen las de PDB-101 (pdb101.rcsb.org/browse). La descripción la escribe el docente: los textos de
+    PDB-101 tienen derechos de autor; en «PDB-101» va el enlace al artículo original («Leer más»).
+    """
+    hoja = next((wb[n] for n in wb.sheetnames if _clave(n) == "biomoleculas"), None)
+    if hoja is None:
+        return []
+    try:
+        import biomoleculas as bio
+    except ImportError as e:
+        avisos.append(f"Biomoléculas: falta una librería ({e}); se publican sin biomoléculas.")
+        return []
+    enc = {_clave(_texto(hoja.cell(1, c).value)): c for c in range(1, hoja.max_column + 1) if hoja.cell(1, c).value}
+    col = lambda *n: next((enc[x] for x in n if x in enc), None)  # noqa: E731
+    c_nom, c_pdb, c_sec = col("nombre"), col("codigo-pdb", "pdb", "codigo"), col("seccion")
+    c_cat, c_rep, c_desc, c_enl = col("categoria"), col("representacion", "representacion-inicial"), col("descripcion"), col("pdb-101", "enlace", "pdb101")
+    if not (c_nom and c_pdb):
+        avisos.append("Biomoléculas: faltan las columnas «Nombre» y «Código PDB».")
+        return []
+    carpeta = carpeta_ra / "biomoleculas"
+    lista, ids = [], set()
+    for fila in range(3, hoja.max_row + 1):  # fila 2 = ejemplo
+        val = lambda c: _texto(hoja.cell(fila, c).value) if c else ""  # noqa: E731
+        nombre, codigo = val(c_nom), val(c_pdb).upper()
+        if not nombre:
+            continue
+        if not re.fullmatch(r"[0-9][A-Z0-9]{3}", codigo):
+            avisos.append(f"Biomoléculas, fila {fila} ('{nombre}'): «{codigo}» no es un código PDB (4 caracteres, p. ej. 4HHB) — se omite.")
+            continue
+        bid = _clave(nombre)[:40] or codigo.lower()
+        if bid in ids:
+            avisos.append(f"Biomoléculas, fila {fila}: '{nombre}' está repetida — se omite.")
+            continue
+        firma = hashlib.sha1(f"{bio.VERSION}|{codigo}".encode()).hexdigest()[:12]
+        cache = CACHE / f"bio-{codigo}-{firma}"
+        info = cache / "datos.json"
+        if not info.is_file():
+            t0 = time.time()
+            try:
+                fuente = bio.descargar(codigo, CACHE)
+                datos = bio.construir(fuente, cache, codigo.lower())
+                datos.update(bio.datos_rcsb(codigo))
+            except bio.ErrorBio as e:
+                avisos.append(f"Biomoléculas, fila {fila} ('{nombre}', {codigo}): {e} — se omite.")
+                shutil.rmtree(cache, ignore_errors=True)
+                continue
+            except Exception as e:  # noqa: BLE001
+                avisos.append(f"Biomoléculas, fila {fila} ('{nombre}', {codigo}): no se pudo procesar ({e}) — se omite.")
+                shutil.rmtree(cache, ignore_errors=True)
+                continue
+            info.write_text(json.dumps(datos, ensure_ascii=False), encoding="utf-8")
+            print(f"   biomolécula {codigo}: {datos['atomos_total']:,} átomos, {time.time() - t0:.0f} s")
+        datos = json.loads(info.read_text(encoding="utf-8"))
+        carpeta.mkdir(parents=True, exist_ok=True)
+        reps = {}
+        for rep, d in datos["reps"].items():
+            archivo = f"{bid}-{rep}.glb"
+            shutil.copy2(cache / d["archivo"], carpeta / archivo)
+            reps[rep] = {"archivo": f"biomoleculas/{archivo}", "kb": d["kb"]}
+        pedida = REPS_BIO.get(_clave(val(c_rep)), "cintas")
+        seccion = val(c_sec) or SECCIONES_BIO[0]
+        datos.update({
+            "id": bid, "nombre": nombre, "codigo": codigo, "seccion": seccion, "categoria": val(c_cat) or "Otras",
+            "rep": pedida if pedida in reps else "cintas", "reps": reps, "descripcion": val(c_desc), "pdb101": val(c_enl),
+        })
+        ids.add(bid)
+        lista.append(datos)
+    if lista:
+        print(f"✔ {len(lista)} biomoléculas del PDB")
+    return lista
+
+
 def _modelo_desde_sdf(r: int, nombre: str, fuente: Path, avisos: list[str]) -> tuple[str, Path] | None:
     """Modelo de bolas y barras (.glb) desde un .sdf con coordenadas 3D (para los orbitales de filas sin SMILES)."""
     try:
@@ -832,6 +915,7 @@ def generar(salida: Path, avisos: list[str]) -> dict | None:
     moleculas = leer_moleculas(wb, destino, avisos)
     rutas = leer_rutas(wb, destino, avisos, temas, moleculas)
     reacciones = leer_reacciones(wb, destino, avisos)
+    biomoleculas = leer_biomoleculas(wb, destino, avisos)
 
     ra = {
         "tipoCodigo": TIPO_CODIGO,
@@ -842,9 +926,12 @@ def generar(salida: Path, avisos: list[str]) -> dict | None:
         "moleculas": moleculas,
         "rutas": rutas,
         "reacciones": reacciones,
+        # en el paquete de la app van sin los puntos de referencia (solo los usa manos.html, desde biomoleculas.json)
+        "biomoleculas": [{k: v for k, v in b.items() if k != "puntos"} for b in biomoleculas],
     }
     # el visor de reacciones (reaccion.html) lee su propia lista
     (destino / "reacciones.json").write_text(json.dumps(reacciones, ensure_ascii=False), encoding="utf-8")
+    (destino / "biomoleculas.json").write_text(json.dumps(biomoleculas, ensure_ascii=False), encoding="utf-8")
     (destino / "temas.json").write_text(json.dumps(ra, ensure_ascii=False), encoding="utf-8")
     total_kb = sum(v["kb"] for v in pub.hechos.values() if v)
     faltan_info = sorted({t["titulo"] for t in temas if not t["info"]})

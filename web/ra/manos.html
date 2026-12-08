@@ -72,6 +72,13 @@
   #reacBarra { width: 100%; height: 26px; margin: 0; accent-color: var(--azul); }
   .extremos { display: flex; justify-content: space-between; font-size: 11px; color: #333; }
   #reacPie { font-size: 10.5px; color: #555; }
+  /* biomoléculas (?bio=id): sin animación, con botones de representación */
+  #reacReps { display: none; gap: 6px; }
+  body.bio #reacReps { display: flex; }
+  body.bio #reacFila { display: none; }
+  #reacReps button { flex: 1; height: 36px; border: 2px solid #111; border-radius: 0; background: #fff; font-weight: 800; font-size: 13px; color: #111; }
+  #reacReps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+  #reacReps button:disabled { opacity: .35; }
   body.reac #etiquetas { display: none; }
   .modo-clase #captura, .modo-clase #rec, .modo-clase #btnAyuda { display: none !important; }
   #captura { position: fixed; z-index: 5; right: 10px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 14px; }
@@ -154,6 +161,7 @@
     <div style="flex:1"><input id="reacBarra" type="range" min="0" max="1" step="0.001" value="0" aria-label="Avance de la reacción" />
       <div class="extremos"><span>Reactivos</span><span>Productos</span></div></div>
   </div>
+  <div id="reacReps"><button data-rep="cintas">Cintas</button><button data-rep="palitos">Palitos</button><button data-rep="superficie">Superficie</button></div>
   <div id="reacPie"></div>
 </div>
 
@@ -187,6 +195,8 @@ const CLASE = params.get('clase') === '1';
 const RIGIDO = params.get('rigido') === '1';
 if (CLASE) document.documentElement.classList.add('modo-clase');
 const VELOCIDAD_REACCION = 1 / 3; // la animación del .glb se ve a un tercio de su velocidad
+// ?bio=<id>&rep=cintas|palitos|superficie → una biomolécula del PDB (biomoleculas.json, scripts/biomoleculas.py)
+const BIO = params.get('bio');
 const MODELO_MANOS = params.get('modelo') ||
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
@@ -752,13 +762,27 @@ async function prepararReaccion(r) {
   barras.forEach((g) => g.forEach((m) => (m.visible = false)));
   $('panel').classList.add('oculto'); $('btnPanel').style.display = 'none';
   const ley = $('reacLeyenda');
-  r.orbitales.forEach((o) => {
+  const items = r.bio ? (r.leyenda || []).slice(0, 6).map((o) => [o.color, o.texto]) : r.orbitales.map((o) => [o.color, `${o.inicio} → ${o.fin}`]);
+  items.forEach(([color, texto]) => {
     const d = document.createElement('div'); d.className = 'rItem';
-    const p = document.createElement('span'); p.className = 'rPunto'; p.style.background = o.color;
-    d.append(p, `${o.inicio} → ${o.fin}`);
+    const p = document.createElement('span'); p.className = 'rPunto'; p.style.background = color;
+    d.append(p, texto);
     ley.appendChild(d);
   });
-  $('reacPie').textContent = 'Orbitales localizados (IBO) · ' + r.metodo + ' · solo ilustrativo';
+  if (r.bio) {
+    document.body.classList.add('bio');
+    $('reacPie').textContent = `Estructura PDB ${r.codigo} · datos: RCSB PDB (rcsb.org)${r.ligandos?.length ? ' · en palitos: ' + r.ligandos.slice(0, 4).join(', ') : ''}`;
+    document.querySelectorAll('#reacReps button').forEach((b) => {
+      b.disabled = !r.reps[b.dataset.rep];
+      b.classList.toggle('on', b.dataset.rep === r.rep);
+      b.onclick = () => {
+        if (b.disabled || b.dataset.rep === r.rep) return;
+        r.rep = b.dataset.rep;
+        document.querySelectorAll('#reacReps button').forEach((x) => x.classList.toggle('on', x === b));
+        cargarRigido(r.reps[r.rep].archivo, mRigido).catch(() => avisar('No se pudo cargar. Revisa tu conexión.', 2600));
+      };
+    });
+  } else $('reacPie').textContent = 'Orbitales localizados (IBO) · ' + r.metodo + ' · solo ilustrativo';
   $('reacPanel').classList.add('ver');
   calcularZona();
   // que toda la reacción (todos sus cuadros) quepa entre la barra y el panel
@@ -770,22 +794,11 @@ async function prepararReaccion(r) {
   const m = o.reduce((s, a) => ({ x: s.x + a.x / n, y: s.y + a.y / n, z: s.z + a.z / n }), { x: 0, y: 0, z: 0 });
   refCentrada = o.map((a) => ({ x: a.x - m.x, y: a.y - m.y, z: a.z - m.z }));
   qOrb = [1, 0, 0, 0];
-  estado('Cargando la reacción…');
+  mRigido = m;
+  estado(r.bio ? 'Cargando la biomolécula…' : 'Cargando la reacción…');
   try {
-    cargador = cargador || await cargadorGLB();
-    const [gltf, { RoomEnvironment }] = await Promise.all([cargador.loadAsync(r.archivo), import('three/addons/environments/RoomEnvironment.js')]);
-    // luz de ambiente tipo estudio (como el visor 3D), para que los colores de los orbitales se vean vivos
-    const pmrem = new THREE.PMREMGenerator(render);
-    escena.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    escena.environmentIntensity = 0.9;
+    const gltf = await cargarRigido(r.bio ? r.reps[r.rep].archivo : r.archivo, m);
     const dentro = gltf.scene;
-    dentro.position.set(-m.x, -m.y, -m.z);
-    const g = new THREE.Group();
-    g.matrixAutoUpdate = false;
-    g.add(dentro);
-    grupoOrb = g;
-    escena.add(g);
-    seguirOrbital();
     const clip = gltf.animations.find((a) => a.name === 'reaccion') || gltf.animations[0];
     if (clip) {
       mezclador = new THREE.AnimationMixer(dentro);
@@ -800,8 +813,35 @@ async function prepararReaccion(r) {
   } catch (e) {
     console.warn(e);
     estado('');
-    avisar('No se pudo cargar la reacción. Revisa tu conexión.', 2600);
+    avisar(r.bio ? 'No se pudo cargar la biomolécula. Revisa tu conexión.' : 'No se pudo cargar la reacción. Revisa tu conexión.', 2600);
   }
+}
+// Carga un .glb rígido (reacción o biomolécula) que sigue a los puntos de referencia; reemplaza al anterior
+let mRigido = { x: 0, y: 0, z: 0 }, ambienteListo = false;
+async function cargarRigido(archivo, m) {
+  cargador = cargador || await cargadorGLB();
+  const [gltf, { RoomEnvironment }] = await Promise.all([cargador.loadAsync(archivo), import('three/addons/environments/RoomEnvironment.js')]);
+  if (!ambienteListo) {
+    // luz de ambiente tipo estudio (como el visor 3D), para que los colores se vean vivos
+    const pmrem = new THREE.PMREMGenerator(render);
+    escena.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    escena.environmentIntensity = 0.9;
+    ambienteListo = true;
+  }
+  if (grupoOrb) {
+    escena.remove(grupoOrb);
+    grupoOrb.traverse((o) => { o.geometry?.dispose(); o.material?.dispose?.(); });
+  }
+  const dentro = gltf.scene;
+  dentro.position.set(-m.x, -m.y, -m.z);
+  const g = new THREE.Group();
+  g.matrixAutoUpdate = false;
+  g.add(dentro);
+  grupoOrb = g;
+  escena.add(g);
+  seguirOrbital();
+  estado('');
+  return gltf;
 }
 function pausarReaccion(si) {
   reacPausa = si;
@@ -1245,7 +1285,7 @@ function componer(g, W, H) {
     g.drawImage($('grafica'), rg.left, rg.top, rg.width, rg.height);
   }
 }
-const nombreArchivo = () => 'illari-' + ((params.get('reac') || params.get('mol') || params.get('nombre') || 'molecula').normalize('NFD').replace(/[^a-z0-9-]/gi, '') || 'molecula');
+const nombreArchivo = () => 'illari-' + ((params.get('bio') || params.get('reac') || params.get('mol') || params.get('nombre') || 'molecula').normalize('NFD').replace(/[^a-z0-9-]/gi, '') || 'molecula');
 $('btnFoto').onclick = async () => {
   $('flash').style.opacity = 0.8; setTimeout(() => ($('flash').style.opacity = 0), 150);
   try { await IllariCaptura.foto(componer, nombreArchivo()); avisar('Foto guardada en Descargas'); }
@@ -1318,6 +1358,15 @@ async function cargarMolecula() {
     const datos = leerSDF(texto);
     return { ...datos, nombre: params.get('nombre') || datos.nombre || 'Molécula', info: params.get('info') || '' };
   }
+  if (BIO) {
+    let lista;
+    try { lista = await (await fetch('biomoleculas.json', { cache: 'no-cache' })).json(); }
+    catch { throw new Error('No se pudo cargar la lista de biomoléculas. Revisa tu conexión.'); }
+    const b = lista.find((x) => x.id === BIO);
+    if (!b) throw new Error('No se encontró esa biomolécula.');
+    const rep = b.reps[params.get('rep')] ? params.get('rep') : b.rep;
+    return { nombre: b.nombre, atomos: b.puntos, enlaces: [], info: b.descripcion || '', reaccion: { ...b, bio: true, rep } };
+  }
   if (REAC) {
     let lista;
     try { lista = await (await fetch('reacciones.json', { cache: 'no-cache' })).json(); }
@@ -1367,7 +1416,9 @@ cargarMolecula().then((datos) => {
   reiniciar();
   if (reac) {
     prepararReaccion(reac);
-    $('introSub').innerHTML = '✊ Puño y mueve la mano: gira la reacción.<br>☝️ Señala con el índice y mueve la mano: muévela.<br>✌️ Acerca o aleja la mano: zoom.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.';
+    $('introSub').innerHTML = reac.bio
+      ? '✊ Puño y mueve la mano: gira la molécula.<br>☝️ Señala con el índice y mueve la mano: muévela.<br>✌️ Acerca o aleja la mano: zoom.<br>Abajo: cintas, palitos o superficie.'
+      : '✊ Puño y mueve la mano: gira la reacción.<br>☝️ Señala con el índice y mueve la mano: muévela.<br>✌️ Acerca o aleja la mano: zoom.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.';
   }
   const pedido = (params.get('orb') || '').toUpperCase();
   if (datos.orbitales?.modelos?.length) {
@@ -1390,7 +1441,8 @@ cargarMolecula().then((datos) => {
   const b = $('btnEmpezar');
   b.disabled = false; b.textContent = 'Empezar';
   if (SIN_CAMARA) {
-    $('introSub').innerHTML = reac ? '☝️ Un dedo: gira la reacción.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.'
+    $('introSub').innerHTML = reac?.bio ? '☝️ Un dedo: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>Abajo: cintas, palitos o superficie.'
+      : reac ? '☝️ Un dedo: gira la reacción.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.'
       : '☝️ Un dedo sobre un átomo: agárralo y estíralo.<br>☝️ Un dedo en el vacío: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.';
     $('btnCamara').style.display = 'none';
   }
