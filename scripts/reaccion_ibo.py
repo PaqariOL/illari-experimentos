@@ -520,8 +520,9 @@ def glb_animado(simbolos, cuadros, res, elegidos, ruta: Path, paso_s=0.12):
     girar = lambda P: (P - centro) @ rot.T + centro  # noqa: E731
     cuadros = [girar(X) for X in cuadros]
     # signo de cada orbital elegido: su lóbulo principal en el color «positivo» (se mantiene en todos los cuadros)
-    from pyscf.tools import cubegen
-    import tempfile
+    if elegidos:  # (sin orbitales —versión «solo átomos»— no hace falta PySCF)
+        from pyscf.tools import cubegen
+        import tempfile
     for i in elegidos:
         with tempfile.NamedTemporaryFile(suffix=".cube") as f:
             campo = cubegen.orbital(res[0]["mol"], f.name, res[0]["C"][:, i], nx=30, ny=30, nz=30)
@@ -598,6 +599,16 @@ def _etiquetas(res, simbolos, i, color):
     return {"color": "#%06X" % color, "inicio": ini, "fin": fin}
 
 
+def _comprimir(tmp: Path, ruta: Path):
+    """Draco con gltf-transform; si no está, se publica sin comprimir."""
+    import subprocess
+    try:
+        subprocess.run(["gltf-transform", "draco", str(tmp), str(ruta)], check=True, capture_output=True)
+        tmp.unlink()
+    except Exception:  # noqa: BLE001
+        tmp.replace(ruta)
+
+
 def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: str | None = None) -> dict:
     """Calcula los IBO de la trayectoria y escribe el .glb animado (comprimido con Draco). Devuelve los datos para el catálogo."""
     import subprocess
@@ -620,13 +631,15 @@ def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: 
     ruta = carpeta / archivo
     ruta.parent.mkdir(parents=True, exist_ok=True)
     tmp, dur, extra = glb_animado(simbolos, cuadros, res, elegidos, ruta)
-    try:
-        subprocess.run(["gltf-transform", "draco", str(tmp), str(ruta)], check=True, capture_output=True)
-        tmp.unlink()
-    except Exception:  # sin gltf-transform: se publica sin comprimir
-        tmp.replace(ruta)
+    _comprimir(tmp, ruta)
+    # la misma reacción SIN orbitales (solo átomos y enlaces), con el mismo encuadre y la misma animación:
+    # para ver primero qué átomos se mueven y luego cómo cambian los enlaces
+    ruta_atomos = ruta.with_name(ruta.stem + "-atomos.glb")
+    tmp2, _, _ = glb_animado(simbolos, cuadros, [{}] * len(cuadros), [], ruta_atomos)
+    _comprimir(tmp2, ruta_atomos)
     datos = {
         "id": nombre, "titulo": titulo, "archivo": archivo, "kb": max(1, ruta.stat().st_size // 1024), "duracion": round(dur, 2),
+        "archivo_atomos": str(Path(archivo).with_name(Path(archivo).stem + "-atomos.glb")),
         "cuadros": len(cuadros), "metodo": "HF/STO-3G // trayectoria interpolada",
         "orbitales": [_etiquetas(res, simbolos, i, COLORES[j % len(COLORES)][0]) for j, i in enumerate(elegidos)],
         **extra,
@@ -637,7 +650,7 @@ def construir(nombre, simbolos, cuadros, carga, titulo, carpeta: Path, archivo: 
 
 
 MAX_ATOMOS = 30
-VERSION = "r2"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
+VERSION = "r3"  # cambia si cambia el cálculo o el dibujo (invalida la caché)
 CUADROS = 24
 
 

@@ -513,6 +513,12 @@ def leer_reacciones(wb, carpeta_ra: Path, avisos: list[str]) -> list[dict]:
         carpeta.mkdir(parents=True, exist_ok=True)
         shutil.copy2(cache / f"{rid}.glb", carpeta / f"{rid}.glb")
         datos.update({"id": rid, "titulo": nombre, "archivo": f"reacciones/{rid}.glb", "descripcion": val(c_desc)})
+        # la versión sin orbitales (solo átomos): se publica junto a la otra
+        if (cache / f"{rid}-atomos.glb").is_file():
+            shutil.copy2(cache / f"{rid}-atomos.glb", carpeta / f"{rid}-atomos.glb")
+            datos["archivo_atomos"] = f"reacciones/{rid}-atomos.glb"
+        else:
+            datos.pop("archivo_atomos", None)
         ids.add(rid)
         lista.append(datos)
     if lista:
