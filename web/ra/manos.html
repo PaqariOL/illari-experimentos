@@ -79,6 +79,12 @@
   #reacReps button { flex: 1; height: 36px; border: 2px solid #111; border-radius: 0; background: #fff; font-weight: 800; font-size: 13px; color: #111; }
   #reacReps button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
   #reacReps button:disabled { opacity: .35; }
+  /* reacciones: con o sin los orbitales IBO */
+  #reacVista { display: flex; gap: 6px; }
+  body.bio #reacVista { display: none; }
+  #reacVista button { flex: 1; height: 34px; border: 2px solid #111; border-radius: 0; background: #fff; font-weight: 800; font-size: 13px; color: #111; }
+  #reacVista button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+  body.sinOrbitales #reacLeyenda { opacity: .35; }
   body.reac #etiquetas { display: none; }
   /* etiquetas numeradas de biomoléculas y materiales (columna «Etiquetas» del Excel): tocar un número muestra su texto */
   #senales { position: fixed; inset: 0; z-index: 3; pointer-events: none; }
@@ -176,6 +182,7 @@
     <div style="flex:1"><input id="reacBarra" type="range" min="0" max="1" step="0.001" value="0" aria-label="Avance de la reacción" />
       <div class="extremos"><span>Reactivos</span><span>Productos</span></div></div>
   </div>
+  <div id="reacVista"><button data-vista="orbitales" class="on">Con orbitales</button><button data-vista="atomos">Solo átomos</button></div>
   <div id="reacReps"><button data-rep="cintas">Cintas</button><button data-rep="palitos">Palitos</button><button data-rep="superficie">Superficie</button></div>
   <div id="reacPie"></div>
 </div>
@@ -822,6 +829,17 @@ async function prepararReaccion(r) {
   try {
     const gltf = await cargarRigido(r.bio ? r.reps[r.rep].archivo : r.archivo, m);
     const dentro = gltf.scene;
+    if (!r.bio) {
+      // «Solo átomos»: oculta las superficies de los orbitales (nodos cuadro_XX_iboN_pos/neg del .glb)
+      const verOrbitales = (si) => {
+        dentro.traverse((o) => { if (/_ibo\d/.test(o.name)) o.visible = si; });
+        document.body.classList.toggle('sinOrbitales', !si);
+        document.querySelectorAll('#reacVista button').forEach((b) => b.classList.toggle('on', (b.dataset.vista === 'orbitales') === si));
+        $('reacPie').textContent = si ? 'Orbitales localizados (IBO) · ' + r.metodo + ' · solo ilustrativo' : 'Solo átomos y enlaces: mira qué átomos se acercan y se separan';
+      };
+      document.querySelectorAll('#reacVista button').forEach((b) => (b.onclick = () => verOrbitales(b.dataset.vista === 'orbitales')));
+      verOrbitales(params.get('orbitales') !== '0'); // ?orbitales=0: empieza sin orbitales (Modo clase)
+    }
     const clip = gltf.animations.find((a) => a.name === 'reaccion') || gltf.animations[0];
     if (clip) {
       mezclador = new THREE.AnimationMixer(dentro);

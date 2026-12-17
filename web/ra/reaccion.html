@@ -21,7 +21,11 @@
     #play { width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--azul); color: #fff; font-size: 18px; flex: none; }
     #barra { flex: 1; accent-color: var(--azul); height: 28px; }
     .extremos { display: flex; justify-content: space-between; font-size: 11px; color: #333; margin-top: -4px; }
-    #pie { position: fixed; left: 12px; right: 12px; bottom: calc(86px + env(safe-area-inset-bottom)); text-align: center; font-size: 11px; color: #37474F; pointer-events: none; }
+    #pie { position: fixed; left: 12px; right: 12px; bottom: calc(144px + env(safe-area-inset-bottom)); text-align: center; font-size: 11px; color: #37474F; pointer-events: none; }
+    #vista { position: fixed; left: 12px; right: 12px; bottom: calc(104px + env(safe-area-inset-bottom)); display: none; gap: 6px; }
+    #vista button { flex: 1; height: 34px; border: 2px solid #111; background: #fff; font-weight: 800; font-size: 13px; color: #111; }
+    #vista button.on { background: var(--azul); color: #fff; border-color: var(--azul); }
+    body.sinOrbitales #leyenda { opacity: .35; }
     #error { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; padding: 24px; }
   </style>
 </head>
@@ -31,6 +35,7 @@
   <div id="titulo"></div>
   <div id="leyenda"></div>
   <div id="pie"></div>
+  <div id="vista"><button data-vista="orbitales" class="on">Con orbitales</button><button data-vista="atomos">Solo átomos</button></div>
   <div id="controles">
     <button id="play" type="button" aria-label="Pausar">❚❚</button>
     <div style="flex:1">
@@ -64,6 +69,22 @@
     document.getElementById('pie').innerHTML = '<span></span>';
     document.querySelector('#pie span').textContent = 'Orbitales localizados (IBO) · ' + datos.metodo + ' · solo ilustrativo';
     visor.src = datos.archivo;
+    // «Solo átomos»: otro .glb con la misma reacción sin orbitales (también sirve en «Ver en tu espacio»)
+    if (datos.archivo_atomos) {
+      const vista = document.getElementById('vista');
+      vista.style.display = 'flex';
+      document.querySelector('model-viewer').style.bottom = 'calc(162px + env(safe-area-inset-bottom))';
+      const poner = (conOrb) => {
+        const t = visor.currentTime, pausado = visor.paused;
+        visor.src = conOrb ? datos.archivo : datos.archivo_atomos;
+        document.body.classList.toggle('sinOrbitales', !conOrb);
+        vista.querySelectorAll('button').forEach((b) => b.classList.toggle('on', (b.dataset.vista === 'orbitales') === conOrb));
+        document.querySelector('#pie span').textContent = conOrb ? 'Orbitales localizados (IBO) · ' + datos.metodo + ' · solo ilustrativo' : 'Solo átomos y enlaces: mira qué átomos se acercan y se separan';
+        visor.addEventListener('load', () => { visor.currentTime = t; if (pausado) visor.pause(); }, { once: true });
+      };
+      vista.querySelectorAll('button').forEach((b) => (b.onclick = () => poner(b.dataset.vista === 'orbitales')));
+      if (q.get('orbitales') === '0') poner(false);
+    }
     // la animación va y vuelve: la barra muestra solo la ida (reactivos → productos)
     const ida = () => datos.duracion / 2 + 0.06;
     let tocando = false;
