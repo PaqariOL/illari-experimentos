@@ -46,11 +46,13 @@
   #progreso small { display: block; font-size: 12px; font-weight: 700; color: #333; }
   body.armar #estado { top: calc(env(safe-area-inset-top) + 112px); }
   body.armar #aviso { top: calc(env(safe-area-inset-top) + 150px); }
-  #logro { position: fixed; z-index: 7; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.8); opacity: 0; pointer-events: none;
-    width: min(320px, 86%); padding: 18px 16px; border-radius: 18px; background: #fff; text-align: center;
-    box-shadow: 0 6px 24px rgba(0,0,0,.35); transition: opacity .3s, transform .3s; }
-  #logro.ver { opacity: 1; transform: translate(-50%, -50%) scale(1); pointer-events: auto; }
-  #logro .grande { font-size: 40px; line-height: 1; }
+  #logro { position: fixed; z-index: 7; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px);
+    transform: translateY(20px); opacity: 0; pointer-events: none; padding: 14px 14px 12px; border-radius: 16px; background: #fff;
+    text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,.3); transition: opacity .3s, transform .3s; }
+  /* mientras se arma: sin panel de datos ni orbitales (aparecen al tocar «Explorarla») */
+  body.armando #panel, body.armando #orbitales, body.armando #btnPanel, body.armando #btnOrb { display: none !important; }
+  #logro.ver { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  #logro .grande { font-size: 34px; line-height: 1; }
   #logro h3 { margin: 8px 0 4px; color: var(--azul); font-size: 20px; }
   #logro p { margin: 0 0 12px; font-size: 14px; color: #333; }
   #logro button { border: 0; border-radius: 10px; padding: 10px 14px; margin: 0 4px; font-weight: 800; font-size: 14px; }
@@ -355,6 +357,7 @@ let zona = { xMin: -1, xMax: 1, yMin: -1, yMax: 1 };
 // borde inferior libre: el panel que esté a la vista (reacción, orbitales o datos); si no hay, el borde de la pantalla
 function abajoLibre() {
   const panel = $('panel'), orb = $('orbitales'), rp = $('reacPanel');
+  if (document.body.classList.contains('armando')) return $('logro').classList.contains('ver') ? $('logro').getBoundingClientRect().top : H;
   return rp.classList.contains('ver') ? rp.getBoundingClientRect().top : orb.classList.contains('ver') ? orb.getBoundingClientRect().top : panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
 }
 function calcularZona() {
@@ -606,6 +609,7 @@ function actualizarForma() {
   });
 }
 function desarmar() {
+  document.body.classList.add('armando');
   $('progreso').style.display = ''; calcularZona();
   const grande = atomos.length > MAX_SUELTOS;
   enlaces.forEach((e) => { e.roto = !grande || (!atomos[e.a].esH && !atomos[e.b].esH); });
@@ -696,6 +700,7 @@ function revisarArmado(forzar = false) {
     armado = true;
     $('logroTexto').textContent = `Armaste ${$('titulo').textContent}: ${total} ${total === 1 ? 'enlace' : 'enlaces'}.`;
     $('logro').classList.add('ver');
+    calcularZona();
   } else if (hechos < total && armado) armado = false;
 }
 
@@ -1767,8 +1772,14 @@ cargarMolecula().then((datos) => {
     $('introSub').innerHTML = SIN_CAMARA
       ? '☝️ Arrastra un átomo con el dedo y acércalo a otro: si en la molécula van juntos, se forma el enlace.<br>Junta todos los átomos para armarla.'
       : '🤏 Haz pinza sobre un átomo y llévalo junto a otro: si en la molécula van juntos, se forma el enlace.<br>✊ Puño: gira · ☝️ Índice: mueve · ✌️ Paz: zoom.';
-    $('btnOrb').style.display = 'none';
-    $('logroVer').onclick = () => { $('logro').classList.remove('ver'); ultimaInteraccion = -1e9; };
+    $('logroVer').onclick = () => {
+      // recién ahora: panel de datos y botones de orbitales (Molécula, HOMO, LUMO…)
+      $('logro').classList.remove('ver');
+      document.body.classList.remove('armando');
+      $('progreso').style.display = 'none';
+      calcularZona(); actualizarPanel();
+      ultimaInteraccion = -1e9;
+    };
     $('logroOtra').onclick = () => reiniciar();
   }
   b.onclick = async () => {
