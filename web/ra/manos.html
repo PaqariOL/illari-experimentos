@@ -31,13 +31,31 @@
   .icono:active { opacity: .7; }
   .icono svg { width: 22px; height: 22px; }
 
-  #estado { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 62px);
+  #estado { position: fixed; z-index: 5; pointer-events: none; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 62px);
     padding: 6px 12px; border-radius: 14px; background: rgba(0,0,0,.55); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; }
 
   #aviso { position: fixed; z-index: 6; left: 50%; top: calc(env(safe-area-inset-top) + 130px); transform: translate(-50%, 0) scale(.9); opacity: 0;
     max-width: 86%; padding: 10px 16px; border-radius: 14px; background: rgba(27,47,110,.94); color: #fff;
     font-size: 15px; font-weight: 700; text-align: center; transition: opacity .25s, transform .25s; pointer-events: none; }
   #aviso.ver { opacity: 1; transform: translate(-50%, 0) scale(1); }
+
+  /* Modo «Armar» (?armar=1): progreso y logro */
+  #progreso { position: fixed; z-index: 5; pointer-events: none; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top) + 62px);
+    max-width: 92%; padding: 6px 12px; border-radius: 14px; background: rgba(255,255,255,.92); color: var(--azul);
+    font-size: 14px; font-weight: 800; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,.3); }
+  #progreso small { display: block; font-size: 12px; font-weight: 700; color: #333; }
+  body.armar #estado { top: calc(env(safe-area-inset-top) + 112px); }
+  body.armar #aviso { top: calc(env(safe-area-inset-top) + 150px); }
+  #logro { position: fixed; z-index: 7; left: 50%; top: 50%; transform: translate(-50%, -50%) scale(.8); opacity: 0; pointer-events: none;
+    width: min(320px, 86%); padding: 18px 16px; border-radius: 18px; background: #fff; text-align: center;
+    box-shadow: 0 6px 24px rgba(0,0,0,.35); transition: opacity .3s, transform .3s; }
+  #logro.ver { opacity: 1; transform: translate(-50%, -50%) scale(1); pointer-events: auto; }
+  #logro .grande { font-size: 40px; line-height: 1; }
+  #logro h3 { margin: 8px 0 4px; color: var(--azul); font-size: 20px; }
+  #logro p { margin: 0 0 12px; font-size: 14px; color: #333; }
+  #logro button { border: 0; border-radius: 10px; padding: 10px 14px; margin: 0 4px; font-weight: 800; font-size: 14px; }
+  #logro .si { background: var(--azul); color: #fff; }
+  #logro .no { background: #e6eef2; color: var(--azul); }
 
   #panel { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px);
     display: flex; gap: 10px; align-items: stretch; padding: 10px; border-radius: 16px; background: var(--panel);
@@ -164,6 +182,13 @@
 <div id="rec"></div>
 <div id="flash"></div>
 <div id="aviso"></div>
+<div id="progreso" style="display:none"></div>
+<div id="logro" role="dialog" aria-live="polite">
+  <div class="grande">🎉</div>
+  <h3 id="logroTitulo">¡Lo armaste!</h3>
+  <p id="logroTexto"></p>
+  <button class="no" id="logroVer" type="button">Explorarla</button><button class="si" id="logroOtra" type="button">Armar otra vez</button>
+</div>
 
 <div id="panel">
   <div id="datos"></div>
@@ -215,6 +240,8 @@ const REAC = params.get('reac');
 const CLASE = params.get('clase') === '1';
 // ?rigido=1: sin física (para cristales y redes: se giran y se mueven, pero no se deforman)
 const RIGIDO = params.get('rigido') === '1';
+// ?armar=1: la molécula empieza desarmada (átomos sueltos) y hay que juntarlos para formar los enlaces
+const ARMAR = params.get('armar') === '1';
 if (CLASE) document.documentElement.classList.add('modo-clase');
 const VELOCIDAD_REACCION = 1 / 3; // la animación del .glb se ve a un tercio de su velocidad
 // ?bio=<id>&rep=cintas|palitos|superficie → una biomolécula del PDB (biomoleculas.json, scripts/biomoleculas.py)
@@ -331,7 +358,12 @@ function abajoLibre() {
   return rp.classList.contains('ver') ? rp.getBoundingClientRect().top : orb.classList.contains('ver') ? orb.getBoundingClientRect().top : panel.classList.contains('oculto') ? H : panel.getBoundingClientRect().top;
 }
 function calcularZona() {
-  zona = { xMin: -mitadW, xMax: mitadW, yMin: aMundo(0, abajoLibre()).y, yMax: aMundo(0, $('barra').getBoundingClientRect().bottom).y };
+  // arriba: debajo de la barra (y del cartel de progreso en el modo «Armar»)
+  const pr = $('progreso'), arriba = Math.max($('barra').getBoundingClientRect().bottom, pr && pr.style.display !== 'none' ? pr.getBoundingClientRect().bottom + 4 : 0);
+  // al armar, los átomos tampoco quedan bajo los botones de foto y video (a la derecha)
+  const cap = ARMAR && $('captura') ? $('captura').getBoundingClientRect() : null;
+  const derecha = cap && cap.width ? Math.min(W, cap.left - 4) : W;
+  zona = { xMin: -mitadW, xMax: aMundo(derecha, 0).x, yMin: aMundo(0, abajoLibre()).y, yMax: aMundo(0, arriba).y };
 }
 const centroLibre = () => aMundo(W / 2, ($('barra').getBoundingClientRect().bottom + 30 + abajoLibre()) / 2);
 
@@ -413,6 +445,7 @@ function reiniciar() {
   atomos.forEach((a) => { a.p.x += c.x; a.p.y += c.y; });
   reposo = atomos.map((a) => ({ ...a.p }));
   ultimaInteraccion = -1e9;
+  if (ARMAR && !reac) desarmar();
 }
 
 // Zoom: la molécula crece o se achica sin moverse de su lugar en la pantalla
@@ -493,7 +526,7 @@ function paso(dt) {
   }
   const unidos = new Set(componente(ancla));
   atomos.forEach((a, i) => {
-    if (unidos.has(i) && reposo[i]) suma(i, sub(reposo[i], a.p), K_FORMA);
+    if (ARMAR ? formaArmar[i] : unidos.has(i) && reposo[i]) suma(i, sub(ARMAR ? formaArmar[i] : reposo[i], a.p), K_FORMA);
   });
   atomos.forEach((a, i) => {
     if (a.agarrado || (i === ancla && !a.agarrado)) { a.v = { x: 0, y: 0, z: 0 }; return; }
@@ -508,8 +541,8 @@ function paso(dt) {
   });
   for (const e of enlaces) {
     const r = dist(e.a, e.b);
-    if (!e.roto && r > e.re + 3.33 / e.alfa) { e.roto = true; avisar(`Enlace ${e.nombre} roto`); }
-    else if (e.roto && r < e.re * 1.3) { e.roto = false; avisar(`Enlace ${e.nombre} formado`); }
+    if (!ARMAR && !e.roto && r > e.re + 3.33 / e.alfa) { e.roto = true; avisar(`Enlace ${e.nombre} roto`); }
+    else if (e.roto && (r < e.re * 1.3 || (ARMAR && r < e.re * 1.8 && piezaAgarrada(e)))) { e.roto = false; avisar(ARMAR ? `¡Enlace ${e.nombre}!` : `Enlace ${e.nombre} formado`); }
   }
 }
 const enlaceActivo = (i, j) => enlaces.some((e) => !e.roto && ((e.a === i && e.b === j) || (e.a === j && e.b === i)));
@@ -525,6 +558,146 @@ function componente(i) {
   return [...vis];
 }
 const esCentral = (i) => i === ancla && atomos[i].grado > 1;
+
+// ============================================================ Armar la molécula (?armar=1)
+// Los átomos empiezan sueltos alrededor del átomo central. Al acercar dos átomos que en la molécula están unidos,
+// se forma el enlace. Los átomos iguales son intercambiables: cualquier H sirve para cualquier enlace con H
+// (se intercambian por dentro, sin que se note). En moléculas grandes los H ya vienen unidos a su átomo
+// y se arma solo el esqueleto (CH₃, CH₂, OH… como piezas).
+const MAX_SUELTOS = 12;
+let armado = false, conteoArmado = '';
+let formaArmar = []; // forma correcta de cada pieza ya unida, girada como está ahora (memoria de forma)
+// ¿alguna de las dos piezas del enlace está agarrada? (así no se pegan solas al soltarlas cerca)
+const piezaAgarrada = (e) => componente(e.a).concat(componente(e.b)).some((j) => atomos[j].agarrado);
+// Para cada pieza de 2 o más átomos: su geometría original, girada y trasladada como mejor calce con la actual
+function actualizarForma() {
+  formaArmar = atomos.map(() => null);
+  const vistos = new Set();
+  atomos.forEach((_, i0) => {
+    if (vistos.has(i0)) return;
+    const ids = componente(i0);
+    ids.forEach((j) => vistos.add(j));
+    if (ids.length < 2) return;
+    const o = original.atomos;
+    const co = { x: 0, y: 0, z: 0 };
+    ids.forEach((j) => { co.x += o[j].x; co.y += o[j].y; co.z += o[j].z; });
+    co.x /= ids.length; co.y /= ids.length; co.z /= ids.length;
+    const c = centroide(ids);
+    const S = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (const j of ids) {
+      const A = [o[j].x - co.x, o[j].y - co.y, o[j].z - co.z], b = sub(atomos[j].p, c), B = [b.x, b.y, b.z];
+      for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++) S[u][v] += A[u] * B[v];
+    }
+    const [[xx, xy, xz], [yx, yy, yz], [zx, zy, zz]] = S;
+    const N = [[xx + yy + zz, yz - zy, zx - xz, xy - yx], [yz - zy, xx - yy - zz, xy + yx, zx + xz],
+               [zx - xz, xy + yx, -xx + yy - zz, yz + zy], [xy - yx, zx + xz, yz + zy, -xx - yy + zz]];
+    const k = S.flat().reduce((t, v) => t + Math.abs(v), 0) + 1e-9;
+    let q = [0.9, 0.25, 0.25, 0.25];
+    for (let it = 0; it < 60; it++) {
+      const t = N.map((fila, r) => fila.reduce((acc, v, m) => acc + v * q[m], 0) + k * q[r]);
+      const l = Math.hypot(...t) || 1;
+      q = t.map((v) => v / l);
+    }
+    const Q = new THREE.Quaternion(q[1], q[2], q[3], q[0]);
+    for (const j of ids) {
+      const v = new THREE.Vector3(o[j].x - co.x, o[j].y - co.y, o[j].z - co.z).applyQuaternion(Q);
+      formaArmar[j] = { x: v.x + c.x, y: v.y + c.y, z: v.z + c.z };
+    }
+  });
+}
+function desarmar() {
+  $('progreso').style.display = ''; calcularZona();
+  const grande = atomos.length > MAX_SUELTOS;
+  enlaces.forEach((e) => { e.roto = !grande || (!atomos[e.a].esH && !atomos[e.b].esH); });
+  if (enlaces.every((e) => !e.roto)) enlaces.forEach((e) => (e.roto = true)); // por si acaso: nada que armar
+  // piezas: grupos de átomos que siguen unidos
+  const vistos = new Set(), piezas = [];
+  const primero = componente(ancla);
+  primero.forEach((i) => vistos.add(i));
+  piezas.push(primero);
+  atomos.forEach((_, i) => { if (!vistos.has(i)) { const c = componente(i); c.forEach((j) => vistos.add(j)); piezas.push(c); } });
+  // la pieza del átomo central va al centro; las demás, en una elipse alrededor (mezcladas)
+  const c = { x: (zona.xMin + zona.xMax) / 2, y: (zona.yMin + zona.yMax) / 2 };
+  const rx = Math.max(1.2, Math.min((zona.xMax - zona.xMin) / 2 - 0.7, 3.2)), ry = Math.max(1.2, Math.min((zona.yMax - zona.yMin) / 2 - 0.7, 3.2));
+  const resto = piezas.slice(1).sort(() => Math.random() - 0.5);
+  const giro0 = Math.random() * Math.PI * 2;
+  const poner = (pieza, x, y) => {
+    const cen = centroide(pieza);
+    pieza.forEach((i) => { const a = atomos[i]; a.p = { x: a.p.x - cen.x + x, y: a.p.y - cen.y + y, z: (a.p.z - cen.z) * 0.6 }; a.v = { x: 0, y: 0, z: 0 }; });
+  };
+  poner(piezas[0], c.x, c.y);
+  resto.forEach((pieza, k) => {
+    const ang = giro0 + (k / resto.length) * Math.PI * 2;
+    poner(pieza, c.x + rx * Math.cos(ang), c.y + ry * Math.sin(ang));
+  });
+  armado = false;
+  $('logro').classList.remove('ver');
+  revisarArmado(true);
+}
+
+// Una pieza intercambiable: un átomo solo, o un átomo con sus H (CH₃, OH…), separada del resto.
+function pieza(i) {
+  const comp = componente(i);
+  const pesados = comp.filter((j) => !atomos[j].esH);
+  if (comp.length === 1) return { centro: i, hs: [], firma: atomos[i].el };
+  if (pesados.length !== 1) return null;
+  const centro = pesados[0], hs = comp.filter((j) => j !== centro);
+  if (hs.some((h) => !enlaceActivo(centro, h))) return null;
+  return { centro, hs, firma: `${atomos[centro].el}H${hs.length}` };
+}
+function intercambiar(i, k) {
+  const A = atomos[i], B = atomos[k];
+  [A.p, B.p] = [B.p, A.p]; [A.v, B.v] = [B.v, A.v]; [A.agarrado, B.agarrado] = [B.agarrado, A.agarrado];
+  for (const g of agarres.values()) if (g.tipo === 'atomo') g.atomo = g.atomo === i ? k : g.atomo === k ? i : g.atomo;
+  if (foco === i) foco = k; else if (foco === k) foco = i;
+}
+// Si acercas una pieza a un átomo con el que no tiene enlace, pero hay otra pieza igual que sí lo tiene,
+// se intercambian (así no importa qué H o qué CH₂ tomes).
+function buscarIntercambio() {
+  for (const e of enlaces) {
+    if (!e.roto) continue;
+    for (const [j, k] of [[e.a, e.b], [e.b, e.a]]) {
+      const pk = pieza(k);
+      if (!pk || pk.centro !== k || componente(k).includes(j)) continue;
+      for (let i = 0; i < atomos.length; i++) {
+        if (i === k || i === j || atomos[i].el !== atomos[k].el || dist(i, j) > e.re * 1.8) continue;
+        if (enlaces.some((x) => x.roto && ((x.a === i && x.b === j) || (x.a === j && x.b === i)))) continue; // ese ya se forma solo
+        const pi = pieza(i);
+        if (!pi || pi.centro !== i || pi.firma !== pk.firma || componente(i).includes(j)) continue;
+        intercambiar(i, k);
+        pi.hs.forEach((h, n) => intercambiar(h, pk.hs[n]));
+        return;
+      }
+    }
+  }
+}
+function revisarArmado(forzar = false) {
+  if (!ARMAR || reac || !enlaces.length) return;
+  buscarIntercambio();
+  // anillos: si los dos átomos ya están en la misma pieza, el enlace que falta se cierra solo
+  for (const e of enlaces) if (e.roto && componente(e.a).includes(e.b)) { e.roto = false; avisar('¡Se cerró el anillo!'); }
+  actualizarForma();
+  const hechos = enlaces.filter((e) => !e.roto).length, total = enlaces.length;
+  const faltan = [...new Set(enlaces.filter((e) => e.roto).map((e) => e.nombre))];
+  const texto = `${hechos}/${total}|${faltan.join(',')}`;
+  if (texto !== conteoArmado || forzar) {
+    conteoArmado = texto;
+    const el = $('progreso');
+    el.style.display = '';
+    el.innerHTML = '';
+    el.append(`🔗 Enlaces: ${hechos} de ${total}`);
+    if (faltan.length) {
+      const sm = document.createElement('small');
+      sm.textContent = 'Faltan: ' + faltan.slice(0, 3).join(' · ') + (faltan.length > 3 ? ' …' : '');
+      el.appendChild(sm);
+    }
+  }
+  if (hechos === total && !armado) {
+    armado = true;
+    $('logroTexto').textContent = `Armaste ${$('titulo').textContent}: ${total} ${total === 1 ? 'enlace' : 'enlaces'}.`;
+    $('logro').classList.add('ver');
+  } else if (hechos < total && armado) armado = false;
+}
 
 // ============================================================ Dibujo
 let esferas = [], barras = [], etiquetas = [];
@@ -1080,7 +1253,8 @@ function atomoCercano(x, y) {
     const d = Math.hypot(s.x - x, s.y - y);
     const alcance = Math.max(44, a.radio * pxPorA * 1.7);
     // si hay varios cerca, gana el que está más adelante (más cerca de la cámara)
-    if (d < alcance && (a.p.z > mejorZ + 0.3 || (Math.abs(a.p.z - mejorZ) <= 0.3 && d < dMejor))) { mejor = i; mejorZ = a.p.z; dMejor = d; }
+    // al armar gana el más cercano al dedo (las piezas sueltas suelen estar junto a la molécula)
+    if (ARMAR ? d < alcance && d < dMejor : d < alcance && (a.p.z > mejorZ + 0.3 || (Math.abs(a.p.z - mejorZ) <= 0.3 && d < dMejor))) { mejor = i; mejorZ = a.p.z; dMejor = d; }
   });
   return mejor;
 }
@@ -1126,10 +1300,20 @@ function aplicarAgarres() {
     const a = atomos[g.atomo];
     const obj = aMundo(g.x, g.y);
     const n = limitar(a, { x: obj.x, y: obj.y, z: a.p.z });
-    if (esCentral(g.atomo)) {
-      // el átomo central arrastra todo lo que está unido a él
-      const dx = n.x - a.p.x, dy = n.y - a.p.y;
-      for (const j of componente(g.atomo)) if (j !== g.atomo && !atomos[j].agarrado) { atomos[j].p.x += dx; atomos[j].p.y += dy; }
+    if (esCentral(g.atomo) || ARMAR) {
+      // el átomo central (o, al armar, cualquier átomo) arrastra todo lo que está unido a él
+      let dx = n.x - a.p.x, dy = n.y - a.p.y;
+      const comp = componente(g.atomo);
+      if (ARMAR) {
+        // al armar, la pieza entera no sale de la pantalla
+        for (const j of comp) {
+          const q = atomos[j], m = q.radio;
+          dx = Math.max(zona.xMin + m - q.p.x, Math.min(zona.xMax - m - q.p.x, dx));
+          dy = Math.max(zona.yMin + m - q.p.y, Math.min(zona.yMax - m - q.p.y, dy));
+        }
+        n.x = a.p.x + dx; n.y = a.p.y + dy;
+      }
+      for (const j of comp) if (j !== g.atomo && !atomos[j].agarrado) { atomos[j].p.x += dx; atomos[j].p.y += dy; }
       reposo.forEach((r) => { r.x += dx; r.y += dy; });
     }
     a.p.x = n.x; a.p.y = n.y;
@@ -1432,7 +1616,7 @@ window.__lab = {
   simularManos: (listas) => { simulando = listas; },
   estado: () => ({
     atomos: atomos.map((a) => ({ el: a.el, ...a.p, agarrado: a.agarrado })),
-    enlaces: enlaces.map((e) => ({ nombre: e.nombre, roto: e.roto, r: dist(e.a, e.b), De: e.De })),
+    enlaces: enlaces.map((e) => ({ a: e.a, b: e.b, nombre: e.nombre, roto: e.roto, r: dist(e.a, e.b), De: e.De })),
     pantalla: atomos.map((a) => ({ ...aPantalla(a.p), z: a.p.z })),
     zoom,
     gestos: manosPrevias.map((m) => m.gesto),
@@ -1457,9 +1641,10 @@ function bucle(t) {
     try { procesarManos(detector.detectForVideo(video, t).landmarks || []); } catch (e) { console.warn(e); }
   }
   // giro automático lento cuando nadie está interactuando
-  if (!sinGiro && agarres.size === 0 && t - ultimaInteraccion > 2500) girar(0, 0.35 * dt);
+  if (!sinGiro && !(ARMAR && !armado) && agarres.size === 0 && t - ultimaInteraccion > 2500) girar(0, 0.35 * dt);
   aplicarAgarres();
   if (!reac && !RIGIDO) for (let i = 0; i < 4; i++) paso(dt / 4);
+  if (ARMAR && !reac) revisarArmado();
   avanzarReaccion(dt);
   aplicarAgarres();
   dibujarMolecula();
@@ -1575,6 +1760,16 @@ cargarMolecula().then((datos) => {
       : reac ? '☝️ Un dedo: gira la reacción.<br>✌️ Dos dedos: mueve y acerca o aleja.<br>▶ Abajo: reproduce o mueve la barra de Reactivos a Productos.'
       : '☝️ Un dedo sobre un átomo: agárralo y estíralo.<br>☝️ Un dedo en el vacío: gira la molécula.<br>✌️ Dos dedos: mueve y acerca o aleja.';
     $('btnCamara').style.display = 'none';
+  }
+  if (ARMAR && !reac) {
+    document.body.classList.add('armar');
+    $('introTitulo').textContent = 'Arma: ' + datos.nombre;
+    $('introSub').innerHTML = SIN_CAMARA
+      ? '☝️ Arrastra un átomo con el dedo y acércalo a otro: si en la molécula van juntos, se forma el enlace.<br>Junta todos los átomos para armarla.'
+      : '🤏 Haz pinza sobre un átomo y llévalo junto a otro: si en la molécula van juntos, se forma el enlace.<br>✊ Puño: gira · ☝️ Índice: mueve · ✌️ Paz: zoom.';
+    $('btnOrb').style.display = 'none';
+    $('logroVer').onclick = () => { $('logro').classList.remove('ver'); ultimaInteraccion = -1e9; };
+    $('logroOtra').onclick = () => reiniciar();
   }
   b.onclick = async () => {
     $('intro').classList.add('oculto');
