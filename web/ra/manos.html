@@ -804,6 +804,12 @@ function crearMallas() {
 const gris = new THREE.Color(0x9e9e9e), amarillo = new THREE.Color(0xF5B400), rojo = new THREE.Color(0xD32F2F);
 const EJE_Y = new THREE.Vector3(0, 1, 0);
 function dibujarMolecula() {
+  // reacción, biomolécula o material: se ve solo el .glb (la molécula de referencia queda oculta)
+  if (reac) {
+    esferas.forEach((m) => (m.visible = false));
+    barras.forEach((g) => g.forEach((m) => (m.visible = false)));
+    return;
+  }
   atomos.forEach((a, i) => {
     esferas[i].visible = !a.guardado;
     etiquetas[i].style.display = a.guardado ? 'none' : '';
