@@ -808,6 +808,9 @@ function dibujarMolecula() {
   if (reac) {
     esferas.forEach((m) => (m.visible = false));
     barras.forEach((g) => g.forEach((m) => (m.visible = false)));
+    if (orbitalActivo) seguirOrbital();
+    render.render(escena, camara);
+    actualizarSenales();
     return;
   }
   atomos.forEach((a, i) => {
