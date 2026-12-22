@@ -131,7 +131,19 @@ function hill(t) {
   const nombre = dato('_chemical_name_mineral') || dato('_chemical_name_common') || '';
   if (!q.get('nombre') && nombre) ui.titulo(nombre.charAt(0).toUpperCase() + nombre.slice(1));
   const a = ['a', 'b', 'c'].map((x) => parseFloat(dato('_cell_length_' + x)));
-  $('info').innerHTML = [formula ? formulaBonita(formula) : '', grupo ? 'grupo ' + grupo : '', a.every((x) => x) ? `celda ${a.map((x) => x.toFixed(2)).join(' × ')} Å` : ''].filter(Boolean).join(' · ');
+  // sistema cristalino: por el número del grupo (si viene en el CIF) o por la celda
+  const nGrupo = parseInt(dato('_space_group_IT_number') || dato('_symmetry_Int_Tables_number'), 10);
+  const ang = ['alpha', 'beta', 'gamma'].map((x) => parseFloat(dato('_cell_angle_' + x)));
+  const sistema = (() => {
+    if (nGrupo >= 1 && nGrupo <= 230) return nGrupo <= 2 ? 'triclínico' : nGrupo <= 15 ? 'monoclínico' : nGrupo <= 74 ? 'ortorrómbico' : nGrupo <= 142 ? 'tetragonal' : nGrupo <= 167 ? 'trigonal' : nGrupo <= 194 ? 'hexagonal' : 'cúbico';
+    if (![...a, ...ang].every((x) => x > 0)) return '';
+    const igual = (x, y) => Math.abs(x - y) <= 0.002 * Math.max(x, y), recto = (x) => Math.abs(x - 90) < 0.05;
+    if (/^R/.test(grupo)) return 'trigonal';
+    if (igual(a[0], a[1]) && recto(ang[0]) && recto(ang[1]) && Math.abs(ang[2] - 120) < 0.05) return /6/.test(grupo) ? 'hexagonal' : 'trigonal';
+    if (ang.every(recto)) return igual(a[0], a[1]) && igual(a[1], a[2]) ? 'cúbico' : igual(a[0], a[1]) || igual(a[1], a[2]) || igual(a[0], a[2]) ? 'tetragonal' : 'ortorrómbico';
+    return ang.filter(recto).length === 2 ? 'monoclínico' : 'triclínico';
+  })();
+  $('info').innerHTML = [formula ? formulaBonita(formula) : '', sistema, grupo ? 'grupo ' + grupo : '', a.every((x) => x) ? `celda ${a.map((x) => x.toFixed(2)).join(' × ')} Å` : ''].filter(Boolean).join(' · ');
   const visor = $3Dmol.createViewer($('visor'), { backgroundColor: 'white', backgroundAlpha: 0, antialias: true, preserveDrawingBuffer: true });
   V = visor;
   let rep = '';
