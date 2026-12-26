@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<title>Viaje entre escalas · Illari OpenLab</title>
+<!--
+  Viaje entre escalas (estilo «Potencias de diez»): al acercar (✌️ con la mano, dos dedos o la rueda) se entra al
+  siguiente nivel, más pequeño; al alejar se vuelve. Todo se dibuja con código (sin archivos que descargar).
+  ?r=agua  Del agua al protón · ?r=sal  De la sal al núcleo · ?r=adn  De tu mano al ADN
+  &camara=0 sin cámara (solo con el dedo) · cámara, gestos y foto/video con visor-manos.js + captura.js
+-->
+<script src="captura.js"></script>
+<script src="visor-manos.js"></script>
+<script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {}); /* uso sin internet */</script>
+<style>
+  :root { --azul: #1B2F6E; --fondo: #B8E3E9; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; font-family: system-ui, -apple-system, Roboto, sans-serif; }
+  #lienzo { position: fixed; inset: 0; z-index: 1; width: 100%; height: 100%; touch-action: none; }
+  #regla { position: fixed; z-index: 5; left: 10px; top: calc(env(safe-area-inset-top) + 104px); padding: 6px 10px; border-radius: 12px;
+    background: rgba(0,0,0,.55); color: #fff; font-weight: 800; font-size: 14px; pointer-events: none; }
+  #regla i { display: block; height: 4px; margin-top: 4px; border: 2px solid #fff; border-top: 0; width: 60px; }
+  #panel { position: fixed; z-index: 5; left: 8px; right: 8px; bottom: calc(env(safe-area-inset-bottom) + 8px); padding: 10px 12px;
+    border-radius: 16px; background: rgba(255,255,255,.94); box-shadow: 0 2px 10px rgba(0,0,0,.3); display: flex; flex-direction: column; gap: 6px; }
+  #cabeza { display: flex; align-items: center; gap: 8px; }
+  #nivelNombre { flex: 1; color: var(--azul); font-weight: 900; font-size: 17px; }
+  #nivelTam { font-weight: 800; font-size: 13px; color: #333; white-space: nowrap; }
+  #nivelTexto { font-size: 13.5px; line-height: 1.35; color: #222; min-height: 36px; }
+  #fila { display: flex; align-items: center; gap: 6px; }
+  #fila button.paso { width: 44px; height: 40px; border: 0; border-radius: 10px; background: var(--azul); color: #fff; font-size: 22px; font-weight: 900; flex: none; }
+  #fila button.paso:disabled { opacity: .35; }
+  #niveles { flex: 1; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+  #niveles button { flex: 1 0 auto; min-width: 34px; height: 40px; padding: 0 6px; border: 2px solid #c9d6de; border-radius: 10px; background: #fff;
+    font-size: 11.5px; font-weight: 800; color: #333; }
+  #niveles button.on { border-color: var(--azul); background: #e6eef7; color: var(--azul); }
+  #pista { position: fixed; z-index: 5; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 150px);
+    padding: 6px 12px; border-radius: 14px; background: rgba(27,47,110,.9); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap;
+    pointer-events: none; transition: opacity .4s; }
+  #pista.fuera { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<div id="regla">≈ 1 mm<i></i></div>
+<div id="pista">✌️ Acerca para entrar</div>
+<div id="panel">
+  <div id="cabeza"><div id="nivelNombre"></div><div id="nivelTam"></div></div>
+  <div id="nivelTexto"></div>
+  <div id="fila">
+    <button class="paso" id="menos" aria-label="Alejar: nivel anterior">−</button>
+    <div id="niveles" role="tablist"></div>
+    <button class="paso" id="mas" aria-label="Acercar: siguiente nivel">+</button>
+  </div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+
+// ------------------------------------------------------------ Utilidades de dibujo
+const COLOR = { O: 0xE53935, H: 0xF2F2F2, C: 0x555555, N: 0x3F6FD8, Na: 0x9C5BD6, Cl: 0x3DBE5A, P: 0xFF9800 };
+const geoEsfera = new THREE.SphereGeometry(1, 28, 20);
+function material(color, op = {}) {
+  return new THREE.MeshStandardMaterial({ color, roughness: op.rugosidad ?? 0.45, metalness: 0.05, transparent: true, opacity: op.opacidad ?? 1,
+    depthWrite: (op.opacidad ?? 1) > 0.9, emissive: op.brillo ?? 0x000000, side: op.doble ? THREE.DoubleSide : THREE.FrontSide });
+}
+function esfera(r, color, pos = [0, 0, 0], op) {
+  const m = new THREE.Mesh(geoEsfera, material(color, op));
+  m.scale.setScalar(r);
+  m.position.set(...pos);
+  return m;
+}
+function barra(a, b, r, color = 0xBBBBBB) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(r, r, A.distanceTo(B), 14), material(color));
+  m.position.copy(A).add(B).multiplyScalar(0.5);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+  return m;
+}
+function texto(t, color = '#fff', tam = 0.3, fondo = null) {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  if (fondo) { g.fillStyle = fondo; g.beginPath(); g.roundRect(8, 8, 240, 112, 40); g.fill(); }
+  g.font = '900 78px system-ui, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,.65)'; g.strokeText(t, 128, 68);
+  g.fillStyle = color; g.fillText(t, 128, 68);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
+  s.scale.set(tam * 2, tam, 1);
+  s.renderOrder = 10;
+  return s;
+}
+// halo brillante (para resaltar lo que se va a «entrar»)
+function halo(r, rgb = '255,220,90') {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 8, 64, 64, 64);
+  gr.addColorStop(0, `rgba(${rgb},.75)`); gr.addColorStop(0.5, `rgba(${rgb},.25)`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+  sp.scale.set(r * 2, r * 2, 1);
+  return sp;
+}
+// números al azar repetibles (cada nivel se ve siempre igual)
+function azar(semilla) {
+  let s = semilla >>> 0;
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+}
+// Núcleo: p protones y n neutrones apretados (relajación simple)
+function nucleo(p, n, r, semilla = 7) {
+  const rnd = azar(semilla), N = p + n, pos = [];
+  for (let i = 0; i < N; i++) pos.push(new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(r * 3));
+  for (let it = 0; it < 220; it++) {
+    for (let i = 0; i < N; i++) {
+      pos[i].multiplyScalar(0.97);
+      for (let j = 0; j < N; j++) {
+        if (i === j) continue;
+        const d = pos[i].clone().sub(pos[j]), l = d.length() || 1e-3;
+        if (l < 2 * r) pos[i].add(d.multiplyScalar((2 * r - l) / l * 0.5));
+      }
+    }
+  }
+  // protones y neutrones mezclados
+  const tipos = [...Array(p).fill('p'), ...Array(n).fill('n')].sort(() => rnd() - 0.5);
+  const g = new THREE.Group();
+  pos.forEach((v, i) => g.add(esfera(r, tipos[i] === 'p' ? 0xE53935 : 0x8FA3B8, [v.x, v.y, v.z], { rugosidad: 0.35 })));
+  g.userData.pos = pos; g.userData.tipos = tipos;
+  return g;
+}
+// Átomo: núcleo pequeño, nube de electrones y electrones girando en capas
+function atomo(capas, radios, nucleoR, colorNucleo = 0xE53935) {
+  const g = new THREE.Group();
+  g.add(esfera(nucleoR, colorNucleo, [0, 0, 0], { brillo: 0x661111 }), halo(nucleoR * 4, '255,120,120'));
+  const rnd = azar(capas.join('') * 13 + 5);
+  // nube: puntos más densos cerca de cada capa
+  const pts = [];
+  capas.forEach((n, k) => {
+    for (let i = 0; i < 700 * n / 4 + 300; i++) {
+      const v = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1).normalize();
+      const r = radios[k] * (0.55 + 0.9 * Math.sqrt(-Math.log(1 - rnd() * 0.95)) * 0.55);
+      pts.push(v.x * r, v.y * r, v.z * r);
+    }
+  });
+  const nube = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)),
+    new THREE.PointsMaterial({ color: 0x7FD3FF, size: 0.05, transparent: true, opacity: 0.6, depthWrite: false }));
+  g.add(nube);
+  const electrones = [];
+  capas.forEach((n, k) => {
+    for (let i = 0; i < n; i++) {
+      const e = esfera(0.06, 0x2E9BFF, [0, 0, 0], { brillo: 0x0a3a66 });
+      const eje = new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
+      const inicio = new THREE.Vector3(1, 0, 0).cross(eje).normalize();
+      if (inicio.lengthSq() < 0.1) inicio.set(0, 1, 0);
+      e.userData = { eje, inicio, r: radios[k], vel: 1.6 / (k + 1), fase: (i / n) * Math.PI * 2 };
+      electrones.push(e); g.add(e);
+    }
+  });
+  g.userData.anim = (t) => electrones.forEach((e) => {
+    const u = e.userData, q = new THREE.Quaternion().setFromAxisAngle(u.eje, u.fase + t * u.vel);
+    e.position.copy(u.inicio).multiplyScalar(u.r).applyQuaternion(q);
+  });
+  return g;
+}
+function aguaMolecula(escala = 1, resaltar = false) {
+  const g = new THREE.Group(), a = (104.5 / 2) * Math.PI / 180, d = 0.75 * escala;
+  const h1 = [Math.sin(a) * d, -Math.cos(a) * d, 0], h2 = [-Math.sin(a) * d, -Math.cos(a) * d, 0];
+  const op = resaltar ? { brillo: 0x332200 } : undefined;
+  g.add(esfera(0.45 * escala, COLOR.O, [0, 0, 0], op), esfera(0.28 * escala, COLOR.H, h1, op), esfera(0.28 * escala, COLOR.H, h2, op));
+  return g;
+}
+
+// ------------------------------------------------------------ Los recorridos
+// Cada nivel: nombre, tamaño real (m), texto, construir() → grupo; foco = punto donde se entra al siguiente nivel.
+const RECORRIDOS = {
+  agua: {
+    titulo: 'Del agua al protón',
+    niveles: [
+      { nombre: 'Gota de agua', corto: 'Gota', m: 4e-3, texto: 'Una gota que cabe en la punta del dedo. Parece lisa y continua… ¿de qué está hecha?',
+        construir() {
+          const g = new THREE.Group();
+          const gota = esfera(1.25, 0x5EC4F5, [0, 0, 0], { opacidad: 0.6, rugosidad: 0.05 });
+          gota.scale.set(1.25, 1.12, 1.25);
+          g.add(gota, esfera(0.22, 0xffffff, [-0.5, 0.55, 0.85], { opacidad: 0.55, rugosidad: 0 }));
+          g.userData.anim = (t) => { gota.scale.y = 1.12 + 0.03 * Math.sin(t * 2.2); };
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Agua líquida', corto: 'Líquido', m: 2e-9, texto: 'Millones de moléculas de agua que se mueven y chocan todo el tiempo. Una está resaltada.',
+        construir() {
+          const g = new THREE.Group(), rnd = azar(11), mols = [];
+          for (let i = 0; i < 46; i++) {
+            const v = i === 0 ? new THREE.Vector3() : new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).multiplyScalar(2.6);
+            if (i && v.length() < 0.35) continue;
+            const m = aguaMolecula(0.17, i === 0);
+            m.position.copy(v);
+            m.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+            m.userData = { base: v.clone(), f: rnd() * 10, w: new THREE.Vector3(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5) };
+            mols.push(m); g.add(m);
+          }
+          g.userData.anim = (t) => mols.forEach((m, i) => {
+            if (!i) return;
+            const u = m.userData;
+            m.position.set(u.base.x + 0.05 * Math.sin(t * 1.7 + u.f), u.base.y + 0.05 * Math.sin(t * 1.3 + u.f * 2), u.base.z + 0.05 * Math.cos(t * 1.5 + u.f));
+            m.rotation.x += u.w.x * 0.03; m.rotation.y += u.w.y * 0.03;
+          });
+          g.add(halo(0.32));
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Molécula de agua (H₂O)', corto: 'H₂O', m: 3e-10, texto: 'Un átomo de oxígeno unido a dos de hidrógeno, en forma de «V» (104,5°).',
+        construir() {
+          const g = aguaMolecula(1);
+          const a = (104.5 / 2) * Math.PI / 180;
+          g.add(texto('O', '#fff', 0.28), texto('H', '#333', 0.22), texto('H', '#333', 0.22));
+          g.children[3].position.set(0, 0, 0.6);
+          g.children[4].position.set(Math.sin(a) * 0.75, -Math.cos(a) * 0.75, 0.4);
+          g.children[5].position.set(-Math.sin(a) * 0.75, -Math.cos(a) * 0.75, 0.4);
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Átomo de oxígeno', corto: 'Átomo', m: 1.5e-10, texto: 'Casi todo es espacio vacío: 8 electrones se mueven alrededor de un núcleo diminuto.',
+        construir() { return { g: atomo([2, 6], [0.45, 1.15], 0.1), foco: [0, 0, 0] }; } },
+      { nombre: 'Núcleo de oxígeno', corto: 'Núcleo', m: 6e-15, texto: '8 protones (rojo) y 8 neutrones (gris) muy apretados. Es 25 000 veces más pequeño que el átomo.',
+        construir() {
+          const g = nucleo(8, 8, 0.33, 3);
+          const i = g.userData.tipos.indexOf('p');
+          const p = g.userData.pos[i];
+          g.userData.anim = (t) => { g.children.forEach((m, k) => { m.position.x = g.userData.pos[k].x + 0.01 * Math.sin(t * 9 + k); }); };
+          return { g, foco: [p.x, p.y, p.z] };
+        } },
+      { nombre: 'Protón', corto: 'Protón', m: 1.7e-15, texto: 'Dentro del protón hay 3 quarks (dos «up» y un «down») unidos por gluones.',
+        construir() {
+          const g = new THREE.Group();
+          g.add(esfera(1.25, 0xE53935, [0, 0, 0], { opacidad: 0.22, rugosidad: 0.2, doble: true }));
+          const qs = [[0.45, 0.35, 0, 0xFF4D4D, 'u'], [-0.5, 0.25, 0.1, 0x4DD964, 'u'], [0.05, -0.5, -0.1, 0x4D8DFF, 'd']];
+          const quarks = qs.map(([x, y, z, c, n]) => { const q = esfera(0.2, c, [x, y, z], { brillo: 0x222222 }); const s = texto(n, '#fff', 0.3); s.position.set(x, y + 0.36, z); g.add(q, s); return q; });
+          // gluones: resortes ondulados entre los quarks
+          for (let i = 0; i < 3; i++) {
+            const A = quarks[i].position, B = quarks[(i + 1) % 3].position, puntos = [];
+            for (let k = 0; k <= 40; k++) {
+              const t = k / 40, p = A.clone().lerp(B, t), perp = new THREE.Vector3(0, 0, 1).cross(B.clone().sub(A)).normalize();
+              puntos.push(p.add(perp.multiplyScalar(0.06 * Math.sin(t * Math.PI * 10))));
+            }
+            g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(puntos), 80, 0.022, 6), material(0xFFD54F, { brillo: 0x332200 })));
+          }
+          g.userData.anim = (t) => quarks.forEach((q, i) => q.scale.setScalar(0.2 * (1 + 0.08 * Math.sin(t * 5 + i * 2))));
+          return { g, foco: [0, 0, 0] };
+        } },
+    ],
+  },
+  sal: {
+    titulo: 'De la sal al núcleo',
+    niveles: [
+      { nombre: 'Granos de sal', corto: 'Granos', m: 1e-3, texto: 'Granos de sal de mesa (como la sal de Maras). Fíjate: tienen forma de cubitos.',
+        construir() {
+          const g = new THREE.Group(), rnd = azar(5);
+          const cubo = (s, x, y, z, central) => {
+            const m = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), material(0xF4F7FA, { opacidad: central ? 0.95 : 0.85, rugosidad: 0.25 }));
+            m.position.set(x, y, z);
+            if (!central) m.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3);
+            return m;
+          };
+          g.add(cubo(0.45, 0, 0, 0, true), halo(0.5, '255,255,255'));
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            g.add(cubo(0.35 + rnd() * 0.3, Math.cos(a) * (1.0 + rnd() * 0.3), (rnd() - 0.5) * 0.8, Math.sin(a) * (0.8 + rnd() * 0.3), false));
+          }
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Cristal de cloruro de sodio', corto: 'Cristal', m: 3e-9, texto: 'El grano es un cristal: iones de sodio (morado) y cloruro (verde) ordenados en un cubo perfecto.',
+        construir() {
+          const g = new THREE.Group(), n = 6, d = 0.22;
+          for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+            const na = (i + j + k) % 2 === 0;
+            g.add(esfera(na ? 0.065 : 0.105, na ? COLOR.Na : COLOR.Cl, [(i - (n - 1) / 2) * d, (j - (n - 1) / 2) * d, (k - (n - 1) / 2) * d]));
+          }
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Celda unitaria', corto: 'Celda', m: 5.6e-10, texto: 'La «pieza» que se repite en todo el cristal: cada sodio está rodeado de 6 cloruros.',
+        construir() {
+          const g = new THREE.Group(), a = 0.85;
+          for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+            const na = (i + j + k + 3) % 2 === 1;
+            g.add(esfera(na ? 0.17 : 0.27, na ? COLOR.Na : COLOR.Cl, [i * a, j * a, k * a]));
+            if (Math.abs(i) + Math.abs(j) + Math.abs(k) === 1) g.add(barra([0, 0, 0], [i * a, j * a, k * a], 0.03, 0xdddddd));
+          }
+          const borde = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(2 * a, 2 * a, 2 * a)), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true }));
+          const na = texto('Na⁺', '#fff', 0.26), cl = texto('Cl⁻', '#fff', 0.26);
+          na.position.set(0, 0.32, 0.2); cl.position.set(a, a + 0.42, a);
+          g.add(borde, na, cl);
+          // el centro (0,0,0) es un sodio (i+j+k = 0 → impar con +3)
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Ion sodio (Na⁺)', corto: 'Ion Na⁺', m: 2e-10, texto: 'El sodio perdió su electrón más externo (línea punteada) y se volvió un ion positivo: le quedan 10.',
+        construir() {
+          const g = atomo([2, 8], [0.42, 1.05], 0.1, COLOR.Na);
+          const pts = [];
+          for (let k = 0; k <= 64; k++) { const a = (k / 64) * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * 1.6, Math.sin(a) * 1.6 * 0.4, Math.sin(a) * 1.6 * 0.9)); }
+          const linea = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.08, gapSize: 0.08, transparent: true, opacity: 0.7 }));
+          linea.computeLineDistances();
+          g.add(linea);
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Núcleo de sodio', corto: 'Núcleo', m: 6e-15, texto: '11 protones (rojo) y 12 neutrones (gris). Aquí está casi toda la masa del átomo.',
+        construir() {
+          const g = nucleo(11, 12, 0.3, 9);
+          g.userData.anim = (t) => g.children.forEach((m, k) => { m.position.y = g.userData.pos[k].y + 0.01 * Math.sin(t * 8 + k); });
+          return { g, foco: [0, 0, 0] };
+        } },
+    ],
+  },
+  adn: {
+    titulo: 'De tu mano al ADN',
+    niveles: [
+      { nombre: 'Tu mano', corto: 'Mano', m: 1e-1, texto: 'Tu mano está hecha de piel, músculo y hueso… y todo eso, de células.',
+        construir() {
+          const g = new THREE.Group(), piel = 0xE0A97E;
+          const palma = esfera(1, piel, [0, -0.2, 0], { rugosidad: 0.7 });
+          palma.scale.set(0.62, 0.72, 0.2);
+          g.add(palma);
+          const dedos = [[-0.45, 0.62, 0.62, -0.18], [-0.16, 0.78, 0.75, -0.05], [0.13, 0.8, 0.78, 0.04], [0.4, 0.7, 0.66, 0.14]];
+          dedos.forEach(([x, y, l, giro]) => {
+            const d = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, l, 6, 14), material(piel, { rugosidad: 0.7 }));
+            d.position.set(x + Math.sin(giro) * l / 2, y + 0.2, 0); d.rotation.z = -giro; g.add(d);
+          });
+          const pulgar = new THREE.Mesh(new THREE.CapsuleGeometry(0.13, 0.5, 6, 14), material(piel, { rugosidad: 0.7 }));
+          pulgar.position.set(-0.72, -0.25, 0.05); pulgar.rotation.z = 0.9; g.add(pulgar);
+          return { g, foco: [0.05, -0.15, 0.2] };
+        } },
+      { nombre: 'Células de la piel', corto: 'Piel', m: 1e-4, texto: 'La piel está formada por miles de células, cada una con su núcleo (morado).',
+        construir() {
+          const g = new THREE.Group(), rnd = azar(21), s = 0.36;
+          for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+            const x = i * s + (j % 2 ? s / 2 : 0) + (rnd() - 0.5) * 0.04, y = j * s * 0.88 + (rnd() - 0.5) * 0.04;
+            const c = esfera(1, 0xF2B8B0, [x, y, 0], { opacidad: 0.85, rugosidad: 0.6 });
+            c.scale.set(0.17, 0.16, 0.08);
+            g.add(c, esfera(0.055, 0x7E3FA8, [x, y, 0.04]));
+          }
+          return { g, foco: [0, 0, 0.04] };
+        } },
+      { nombre: 'Una célula', corto: 'Célula', m: 2e-5, texto: 'Dentro de la célula: el núcleo (morado) guarda el ADN; las mitocondrias (naranja) dan energía.',
+        construir() {
+          const g = new THREE.Group(), rnd = azar(33);
+          g.add(esfera(1.25, 0xF2B8B0, [0, 0, 0], { opacidad: 0.3, rugosidad: 0.4, doble: true }));
+          g.add(esfera(0.42, 0x7E3FA8, [0, 0, 0], { opacidad: 0.92 }), esfera(0.13, 0x4A1F6B, [0.12, 0.1, 0.25]));
+          for (let i = 0; i < 7; i++) {
+            const m = new THREE.Mesh(new THREE.CapsuleGeometry(0.07, 0.2, 4, 10), material(0xF39C33));
+            const a = rnd() * Math.PI * 2, b = (rnd() - 0.5) * 2, r = 0.7 + rnd() * 0.3;
+            m.position.set(Math.cos(a) * r, b * 0.6, Math.sin(a) * r); m.rotation.set(rnd() * 3, rnd() * 3, 0); g.add(m);
+          }
+          for (let i = 0; i < 14; i++) { const a = rnd() * 6.28, r = 0.6 + rnd() * 0.5; g.add(esfera(0.04, 0x9ED36A, [Math.cos(a) * r, (rnd() - 0.5) * 1.2, Math.sin(a) * r])); }
+          return { g, foco: [0, 0, 0] };
+        } },
+      { nombre: 'Cromosoma', corto: 'Cromosoma', m: 5e-6, texto: 'En el núcleo, el ADN se enrolla y se empaqueta en cromosomas. Tenemos 46.',
+        construir() {
+          const g = new THREE.Group();
+          const brazo = (ang, l) => {
+            const b = new THREE.Group();
+            for (let k = 0; k < 7; k++) {
+              const s = esfera(0.2, k % 2 ? 0x8E44AD : 0xB57EDC, [0, 0.12 + k * l / 7, 0]);
+              s.scale.set(0.22, 0.17, 0.22); b.add(s);
+            }
+            b.rotation.z = ang; return b;
+          };
+          g.add(brazo(0.35, 1.2), brazo(-0.35, 1.2), brazo(Math.PI - 0.35, 1.0), brazo(Math.PI + 0.35, 1.0), esfera(0.16, 0x5B2C83, [0, 0, 0]));
+          const f = new THREE.Vector3(0, 0.12 + 5 * 1.2 / 7, 0).applyAxisAngle(new THREE.Vector3(0, 0, 1), 0.35);
+          return { g, foco: [f.x, f.y, 0.1] };
+        } },
+      { nombre: 'Doble hélice de ADN', corto: 'ADN', m: 7e-9, texto: 'Dos cadenas enrolladas. Los «peldaños» son pares de bases: A con T y G con C.',
+        construir() {
+          const g = new THREE.Group(), n = 14, rise = 0.19, r = 0.48, giro = (36 * Math.PI) / 180;
+          const pares = [['A', 'T'], ['G', 'C'], ['T', 'A'], ['C', 'G']], col = { A: 0x4CAF50, T: 0xE53935, G: 0xFFC107, C: 0x2196F3 };
+          for (let i = 0; i < n; i++) {
+            const y = (i - (n - 1) / 2) * rise, a = i * giro, [b1, b2] = pares[(i * 7) % 4];
+            const p1 = [Math.cos(a) * r, y, Math.sin(a) * r], p2 = [Math.cos(a + Math.PI * 0.8) * r, y, Math.sin(a + Math.PI * 0.8) * r];
+            const m = [(p1[0] + p2[0]) / 2, y, (p1[2] + p2[2]) / 2];
+            g.add(esfera(0.07, 0xFF9800, p1), esfera(0.07, 0xFFB74D, p2), barra(p1, m, 0.04, col[b1]), barra(m, p2, 0.04, col[b2]));
+            if (i < n - 1) {
+              const a2 = (i + 1) * giro, y2 = y + rise;
+              g.add(barra(p1, [Math.cos(a2) * r, y2, Math.sin(a2) * r], 0.025, 0xFF9800), barra(p2, [Math.cos(a2 + Math.PI * 0.8) * r, y2, Math.sin(a2 + Math.PI * 0.8) * r], 0.025, 0xFFB74D));
+            }
+          }
+          // se entra al par del medio
+          const i = 7, a = i * giro, y = (i - (n - 1) / 2) * rise;
+          return { g, foco: [(Math.cos(a) + Math.cos(a + Math.PI * 0.8)) * r / 2, y, (Math.sin(a) + Math.sin(a + Math.PI * 0.8)) * r / 2] };
+        } },
+      { nombre: 'Par de bases A–T', corto: 'A–T', m: 1.2e-9, texto: 'Adenina (A) y timina (T) se unen con puentes de hidrógeno (líneas punteadas). Así se guarda la información.',
+        construir() {
+          const g = new THREE.Group(), L = 0.28;
+          // anillos esquemáticos en un plano (coordenadas aproximadas)
+          const hex = (cx, cy, rot) => [...Array(6)].map((_, k) => [cx + L * Math.cos(rot + k * Math.PI / 3), cy + L * Math.sin(rot + k * Math.PI / 3)]);
+          const A6 = hex(-0.75, 0, Math.PI / 6), T6 = hex(0.75, 0, Math.PI / 6);
+          // adenina: anillo de 6 + anillo de 5 hacia la izquierda
+          const A5 = [A6[3], A6[2], [-1.42, 0.3], [-1.55, -0.02], [-1.3, -0.25]];
+          const atomosA = [[A6[0], 'N'], [A6[1], 'C'], [A6[2], 'C'], [A6[3], 'C'], [A6[4], 'N'], [A6[5], 'C'], [A5[2], 'N'], [A5[3], 'C'], [A5[4], 'N']];
+          const atomosT = [[T6[0], 'C'], [T6[1], 'C'], [T6[2], 'N'], [T6[3], 'C'], [T6[4], 'N'], [T6[5], 'C'],
+            [[T6[1][0] + 0.12, T6[1][1] + 0.27], 'O'], [[T6[3][0] - 0.05, T6[3][1] - 0.3], 'O'], [[T6[0][0] + 0.3, T6[0][1] - 0.05], 'C']];
+          const NH = [A6[5][0] + 0.02, A6[5][1] + 0.3];
+          atomosA.push([NH, 'N']);
+          const dib = (lista) => lista.forEach(([[x, y], el]) => g.add(esfera(el === 'C' ? 0.1 : 0.11, COLOR[el], [x, y, 0])));
+          dib(atomosA); dib(atomosT);
+          const anillo = (pts) => pts.forEach((p, k) => g.add(barra([p[0], p[1], 0], [pts[(k + 1) % pts.length][0], pts[(k + 1) % pts.length][1], 0], 0.035)));
+          anillo(A6); anillo(T6);
+          g.add(barra([A6[3][0], A6[3][1], 0], [A5[2][0], A5[2][1], 0], 0.035), barra([A5[2][0], A5[2][1], 0], [A5[3][0], A5[3][1], 0], 0.035),
+            barra([A5[3][0], A5[3][1], 0], [A5[4][0], A5[4][1], 0], 0.035), barra([A5[4][0], A5[4][1], 0], [A6[2][0], A6[2][1], 0], 0.035),
+            barra([A6[5][0], A6[5][1], 0], [NH[0], NH[1], 0], 0.035), barra([T6[1][0], T6[1][1], 0], [atomosT[6][0][0], atomosT[6][0][1], 0], 0.035),
+            barra([T6[3][0], T6[3][1], 0], [atomosT[7][0][0], atomosT[7][0][1], 0], 0.035), barra([T6[0][0], T6[0][1], 0], [atomosT[8][0][0], atomosT[8][0][1], 0], 0.035));
+          // puentes de hidrógeno (punteados): N–H···O y N···H–N
+          const puente = (p, q) => {
+            const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(p[0], p[1], 0), new THREE.Vector3(q[0], q[1], 0)]),
+              new THREE.LineDashedMaterial({ color: 0xffffff, dashSize: 0.05, gapSize: 0.05, transparent: true }));
+            l.computeLineDistances(); g.add(l);
+          };
+          puente(NH, atomosT[6][0]); puente(A6[0], T6[2]);
+          const la = texto('A', '#fff', 0.4, 'rgba(76,175,80,.9)'), lt = texto('T', '#fff', 0.4, 'rgba(229,57,53,.9)');
+          la.position.set(-1.0, -0.75, 0.2); lt.position.set(0.85, -0.75, 0.2);
+          g.add(la, lt);
+          return { g, foco: [0, 0, 0] };
+        } },
+    ],
+  },
+};
+
+const R = RECORRIDOS[params.get('r')] || RECORRIDOS.agua;
+const NIVELES = R.niveles;
+const N = NIVELES.length;
+const K = 10; // cuánto crece un nivel al entrar al siguiente (en pantalla)
+
+// ------------------------------------------------------------ Escena
+const lienzo = $('lienzo');
+const render = new THREE.WebGLRenderer({ canvas: lienzo, alpha: true, antialias: true, preserveDrawingBuffer: true });
+render.setPixelRatio(Math.min(2, devicePixelRatio));
+render.setClearColor(0x000000, 0);
+const escena = new THREE.Scene();
+const camara = new THREE.PerspectiveCamera(42, 1, 0.01, 200);
+camara.position.set(0, 0, 7);
+escena.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
+const luz = new THREE.DirectionalLight(0xffffff, 2.2);
+luz.position.set(3, 5, 6);
+escena.add(luz);
+const centro = new THREE.Group(); // un poco hacia arriba: el panel ocupa la parte de abajo
+centro.position.y = 0.55;
+escena.add(centro);
+const mundo = new THREE.Group(); // lo que gira y se mueve con los gestos
+centro.add(mundo);
+const vaiven = new THREE.Group(); // giro automático suave (ida y vuelta, así lo plano no queda de canto)
+mundo.add(vaiven);
+
+// cada nivel: grupo «portador» (escala y lleva el foco al centro) con el modelo adentro
+const capas = NIVELES.map((nv) => {
+  const { g, foco } = nv.construir();
+  const portador = new THREE.Group();
+  portador.add(g);
+  portador.visible = false;
+  vaiven.add(portador);
+  // opacidad base de cada material, para el fundido
+  g.traverse((o) => {
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    ms.forEach((m) => { m.transparent = true; m.userData.base = m.userData.base ?? m.opacity; });
+  });
+  return { portador, g, foco: new THREE.Vector3(...foco), anim: g.userData.anim };
+});
+
+function fijarOpacidad(capa, a) {
+  capa.g.traverse((o) => {
+    const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+    ms.forEach((m) => { m.opacity = m.userData.base * a; m.depthWrite = a > 0.95 && m.userData.base > 0.9; });
+  });
+}
+const suave = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
+// ------------------------------------------------------------ Estado del viaje
+let s = 0;            // posición en el viaje: 0 = primer nivel, 1 = segundo… (con decimales durante el paso)
+let destino = null;   // animación hacia un nivel (botones)
+let ultimoZoom = -1e9;
+let nivelMostrado = -1;
+const IDA = Math.log(4); // con gestos: acercar ×4 = pasar un nivel
+
+function zoom(f) {
+  destino = null;
+  ultimoZoom = performance.now();
+  s = Math.min(N - 1, Math.max(0, s + Math.log(f) / IDA));
+  $('pista').classList.add('fuera');
+}
+function irA(n) { destino = Math.min(N - 1, Math.max(0, n)); ultimoZoom = -1e9; $('pista').classList.add('fuera'); }
+
+function aplicarEscalas() {
+  const L = Math.min(N - 1, Math.floor(s)), f = s - L;
+  capas.forEach((c, i) => {
+    let esc = 0, op = 0;
+    if (i === L) { esc = Math.pow(K, f); op = 1 - suave(0.5, 0.92, f); }
+    else if (i === L + 1) { esc = Math.pow(K, f - 1); op = suave(0.35, 0.8, f); }
+    c.portador.visible = op > 0.01;
+    if (!c.portador.visible) return;
+    c.portador.scale.setScalar(esc);
+    // el foco del nivel actual queda en el centro mientras se entra
+    const llevar = i === L ? suave(0, 0.6, f) : 0;
+    c.portador.position.copy(c.foco).multiplyScalar(-esc * llevar);
+    fijarOpacidad(c, op);
+  });
+}
+
+// ------------------------------------------------------------ Panel
+const nivelesBox = $('niveles');
+NIVELES.forEach((nv, i) => {
+  const b = document.createElement('button');
+  b.textContent = `${i + 1}. ${nv.corto}`;
+  b.setAttribute('role', 'tab');
+  b.onclick = () => irA(i);
+  nivelesBox.appendChild(b);
+});
+$('mas').onclick = () => irA(Math.round(s) + 1);
+$('menos').onclick = () => irA(Math.round(s) - 1);
+
+function tamanoTexto(m) {
+  const u = [[1, 'm'], [1e-2, 'cm'], [1e-3, 'mm'], [1e-6, 'µm'], [1e-9, 'nm'], [1e-12, 'pm'], [1e-15, 'fm']];
+  for (const [v, n] of u) if (m >= v * 0.999) { const x = m / v; return `≈ ${x >= 10 ? Math.round(x) : x.toFixed(1).replace('.', ',').replace(',0', '')} ${n}`; }
+  return `≈ ${(m / 1e-15).toFixed(1)} fm`;
+}
+function actualizarPanel() {
+  const L = Math.min(N - 1, Math.floor(s)), f = s - L;
+  const n = Math.round(s);
+  if (n !== nivelMostrado) {
+    nivelMostrado = n;
+    const nv = NIVELES[n];
+    $('nivelNombre').textContent = `${n + 1}. ${nv.nombre}`;
+    $('nivelTexto').textContent = nv.texto;
+    [...nivelesBox.children].forEach((b, i) => b.classList.toggle('on', i === n));
+    nivelesBox.children[n].scrollIntoView({ block: 'nearest', inline: 'center' });
+    $('mas').disabled = n >= N - 1; $('menos').disabled = n <= 0;
+    if (ui) ui.titulo(`${R.titulo} · ${nv.corto}`);
+  }
+  // tamaño real que ocupa la pantalla, interpolado (en escala logarítmica) entre niveles
+  const a = NIVELES[L].m, b = NIVELES[Math.min(N - 1, L + 1)].m;
+  const m = Math.exp(Math.log(a) * (1 - f) + Math.log(b) * f);
+  $('nivelTam').textContent = tamanoTexto(m);
+  $('regla').firstChild.textContent = tamanoTexto(m / 3);
+}
+
+// ------------------------------------------------------------ Gestos con el dedo y la rueda
+const toques = new Map();
+let distInicial = 0;
+lienzo.addEventListener('pointerdown', (e) => { lienzo.setPointerCapture(e.pointerId); toques.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+lienzo.addEventListener('pointermove', (e) => {
+  const t = toques.get(e.pointerId);
+  if (!t) return;
+  if (toques.size === 1) {
+    girar((e.clientX - t.x) * 0.008, (e.clientY - t.y) * 0.008);
+  } else if (toques.size === 2) {
+    const [p, q] = [...toques.values()];
+    const antes = Math.hypot(p.x - q.x, p.y - q.y);
+    t.x = e.clientX; t.y = e.clientY;
+    const [p2, q2] = [...toques.values()];
+    const ahora = Math.hypot(p2.x - q2.x, p2.y - q2.y);
+    if (antes > 10) zoom(ahora / antes);
+    return;
+  }
+  t.x = e.clientX; t.y = e.clientY;
+});
+const fin = (e) => toques.delete(e.pointerId);
+lienzo.addEventListener('pointerup', fin);
+lienzo.addEventListener('pointercancel', fin);
+lienzo.addEventListener('wheel', (e) => { e.preventDefault(); zoom(Math.exp(-e.deltaY * 0.0015)); }, { passive: false });
+
+let ultimoGiro = -1e9;
+function girar(dx, dy) {
+  ultimoGiro = performance.now();
+  mundo.rotation.y += dx;
+  mundo.rotation.x = Math.max(-1.3, Math.min(1.3, mundo.rotation.x + dy));
+}
+
+// ------------------------------------------------------------ Cámara, gestos de manos y foto/video (visor-manos.js)
+const ui = window.IllariVisorManos ? IllariVisorManos.iniciar({
+  titulo: R.titulo,
+  intro: '🔎 Acerca (✌️, dos dedos o «+») para entrar al siguiente nivel, más pequeño; aleja para volver.',
+  girar: (dx, dy) => girar(dx * 0.012, dy * 0.012),
+  mover: (dx, dy) => { mundo.position.x += dx * 0.004; mundo.position.y -= dy * 0.004; },
+  zoom: (f) => zoom(f),
+  centrar: () => { mundo.position.set(0, 0, 0); mundo.rotation.set(0, 0, 0); irA(0); },
+  antesDeCapturar: () => render.render(escena, camara),
+  lienzo: () => lienzo,
+  nombreArchivo: () => `illari-escalas-${params.get('r') || 'agua'}-${Math.round(s) + 1}`,
+  pieFoto: () => `${NIVELES[Math.round(s)].nombre} · ${tamanoTexto(NIVELES[Math.round(s)].m)} · Illari OpenLab`,
+}) : null;
+
+// ------------------------------------------------------------ Bucle
+function tamano() {
+  const w = innerWidth, h = innerHeight;
+  render.setSize(w, h, false);
+  camara.aspect = w / h;
+  // en pantallas angostas la escena se aleja un poco para que quepa
+  camara.position.z = w / h < 0.7 ? 8.4 : 7;
+  camara.updateProjectionMatrix();
+}
+addEventListener('resize', tamano);
+tamano();
+
+let tAnt = performance.now(), faseVaiven = 0;
+function bucle(t) {
+  const dt = Math.min(0.05, (t - tAnt) / 1000);
+  tAnt = t;
+  if (destino !== null) {
+    const d = destino - s;
+    s += Math.sign(d) * Math.min(Math.abs(d), dt * 1.1);
+    if (Math.abs(destino - s) < 1e-3) { s = destino; destino = null; }
+  } else if (t - ultimoZoom > 1400 && Math.abs(s - Math.round(s)) > 1e-3) {
+    // sin gestos: se acomoda en el nivel más cercano
+    const d = Math.round(s) - s;
+    s += Math.sign(d) * Math.min(Math.abs(d), dt * 0.8);
+  }
+  if (t - ultimoGiro > 3000 && toques.size === 0) { faseVaiven += dt * 0.35; vaiven.rotation.y = 0.45 * Math.sin(faseVaiven); }
+  capas.forEach((c) => c.portador.visible && c.anim && c.anim(t / 1000));
+  aplicarEscalas();
+  actualizarPanel();
+  render.render(escena, camara);
+  requestAnimationFrame(bucle);
+}
+window.__escalas = { nivel: () => s, irA, zoom, niveles: N };
+requestAnimationFrame(bucle);
+</script>
+</body>
+</html>
